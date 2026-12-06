@@ -24,9 +24,14 @@ public final class YoutubePlayback extends Activity {
     player.getSettings().setAllowFileAccess(false);
     player.getSettings().setAllowContentAccess(false);
     String origin = "https://" + getPackageName();
-    String html = "<meta name='viewport' content='width=device-width,initial-scale=1'><body style='background:black;margin:0'>"
-        + "<iframe style='border:0;width:100%;height:100vh' allow='autoplay; encrypted-media' src='https://www.youtube.com/embed/"
-        + id + "?playsinline=1&amp;origin=" + origin + "'></iframe>";
+    player.getSettings().setMediaPlaybackRequiresUserGesture(false);
+    String html = "<meta name='viewport' content='width=device-width,initial-scale=1'><style>"
+        + "html,body,#player{margin:0;width:100%;height:100%;background:black}</style><div id='player'></div>"
+        + "<script src='https://www.youtube.com/iframe_api'></script><script>"
+        + "let yt; function onYouTubeIframeAPIReady(){yt=new YT.Player('player',{videoId:'" + id + "',"
+        + "playerVars:{playsinline:1,origin:'" + origin + "'},events:{"
+        + "onReady:e=>e.target.playVideo(),onError:e=>document.title='Erro '+e.data,"
+        + "onStateChange:e=>{if(e.data===1)document.title='Tocando';}}});}</script>";
     player.loadDataWithBaseURL(origin + "/", html, "text/html", "UTF-8", null);
     page.addView(player, new LinearLayout.LayoutParams(-1, 0, 1));
     Button official = new Button(this);
@@ -36,7 +41,7 @@ public final class YoutubePlayback extends Activity {
     page.addView(official);
     setContentView(page);
   }
-  @Override protected void onPause() { if (player != null) player.onPause(); super.onPause(); }
+  @Override protected void onPause() { if (player != null) { player.evaluateJavascript("if(window.yt || typeof yt!=='undefined'){yt.pauseVideo()}", null); player.onPause(); } super.onPause(); }
   @Override protected void onResume() { super.onResume(); if (player != null) player.onResume(); }
   @Override protected void onDestroy() { if (player != null) { ((LinearLayout)player.getParent()).removeView(player); player.destroy(); } super.onDestroy(); }
 }

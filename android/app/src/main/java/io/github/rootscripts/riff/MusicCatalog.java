@@ -72,9 +72,15 @@ final class MusicCatalog {
       track.artwork = info.optString("thumbnail_url");
       tracks.add(track);
     } else {
-      SearchExtractor extractor = ServiceList.YouTube.getSearchExtractor(term, List.of(MUSIC_SONGS), "");
-      extractor.fetchPage();
-      for (InfoItem item : extractor.getInitialPage().getItems()) {
+      List<InfoItem> hits;
+      try {
+        hits = youtubeHits(term, List.of(MUSIC_SONGS));
+      } catch (Exception failure) {
+        android.util.Log.w("MusicCatalog", "Busca de músicas indisponível", failure);
+        hits = List.of();
+      }
+      if (hits.isEmpty()) hits = youtubeHits(term, List.of("videos"));
+      for (InfoItem item : hits) {
         if (!(item instanceof StreamInfoItem)) continue;
         StreamInfoItem hit = (StreamInfoItem)item;
         String id = ServiceList.YouTube.getStreamLHFactory().getId(hit.getUrl());
@@ -86,6 +92,12 @@ final class MusicCatalog {
       }
     }
     return tracks;
+  }
+
+  private static List<InfoItem> youtubeHits(String term, List<String> filters) throws Exception {
+    SearchExtractor extractor = ServiceList.YouTube.getSearchExtractor(term, filters, "");
+    extractor.fetchPage();
+    return extractor.getInitialPage().getItems();
   }
 
   private static Track deezerTrack(JSONObject hit) throws Exception {

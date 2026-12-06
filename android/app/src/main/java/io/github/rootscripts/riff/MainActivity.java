@@ -797,6 +797,13 @@ public final class MainActivity extends Activity {
       head.addView(progress, size(36, 36));
     }
     addSpace(head, 12);
+    if (searchPlatform == 0 && results.isEmpty() && !searching && !query.trim().isEmpty()) {
+      head.addView(button("Buscar no site do YouTube Music", false, () -> {
+        Uri url = new Uri.Builder().scheme("https").authority("music.youtube.com").path("/search")
+            .appendQueryParameter("q", query.trim()).build();
+        startActivity(new Intent(Intent.ACTION_VIEW, url));
+      }));
+    }
     if (results.isEmpty() && !searching)
       empty(
           head,
