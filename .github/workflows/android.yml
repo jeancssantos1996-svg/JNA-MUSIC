@@ -1,0 +1,81 @@
+name: Android
+on:
+  workflow_dispatch:
+    inputs:
+      publish_preview:
+        description: Publish the current Android preview APKs and source archive
+        type: boolean
+        default: false
+  push:
+    branches: ['main']
+    paths: ['android/**', '.github/workflows/android.yml']
+  pull_request:
+    paths: ['android/**', '.github/workflows/android.yml']
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: false
+      - uses: gradle/actions/setup-gradle@v4
+      - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Build, lint and test Android
+        run: chmod +x gradlew && ./gradlew :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
+        working-directory: android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: riff-android-debug
+          path: android/app/build/outputs/apk/debug/*-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+  release:
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_preview)
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: riff-android-debug
+          path: build-apks
+      - name: Prepare APKs, full source and checksums
+        run: |
+          mkdir -p release
+          cp build-apks/app-arm64-v8a-debug.apk release/JNA-MUSIC-arm64.apk
+          cp build-apks/app-universal-debug.apk release/JNA-MUSIC-universal.apk
+          git archive --format=zip --prefix=riff-android/ -o release/riff-project-source.zip HEAD
+          cd release
+          sha256sum JNA-MUSIC-arm64.apk JNA-MUSIC-universal.apk riff-project-source.zip > SHA256SUMS.txt
+      - name: Publish the Android preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: android-v1.1-${{ github.run_id }}
+        run: |
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" \
+              --title 'JNA MUSIC 1.1 para Android' \
+              --notes 'APK de teste assinado para Android 8 ou superior.' --prerelease --draft
+          fi
+          gh release upload "$RELEASE_TAG" release/JNA-MUSIC-arm64.apk \
+            release/JNA-MUSIC-universal.apk release/riff-project-source.zip \
+            release/SHA256SUMS.txt --clobber
+          gh release edit "$RELEASE_TAG" --target "$GITHUB_SHA" \
+            --title 'JNA MUSIC 1.1 para Android' \
+            --notes 'APK de teste assinado para Android 8 ou superior.' --prerelease --draft=false
