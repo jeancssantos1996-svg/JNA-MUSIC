@@ -50,3 +50,35 @@ dependencies {
     androidTestImplementation 'androidx.test:rules:1.6.1'
     androidTestImplementation 'androidx.test.ext:junit:1.2.1'
 }
+
+// NewPipe uses the Java 10 Charset overloads of URLEncoder/URLDecoder.
+// Use their equivalent Android API 1 overloads on all supported devices.
+abstract class NewPipeUrlCompatibility implements com.android.build.api.instrumentation.AsmClassVisitorFactory<com.android.build.api.instrumentation.InstrumentationParameters.None> {
+    boolean isInstrumentable(com.android.build.api.instrumentation.ClassData data) {
+        return data.className.startsWith("org.schabi.newpipe.")
+    }
+
+    org.objectweb.asm.ClassVisitor createClassVisitor(com.android.build.api.instrumentation.ClassContext context, org.objectweb.asm.ClassVisitor next) {
+        return new org.objectweb.asm.ClassVisitor(org.objectweb.asm.Opcodes.ASM9, next) {
+            @Override
+            org.objectweb.asm.MethodVisitor visitMethod(int access, String name, String desc, String signature, String[] exceptions) {
+                def delegate = super.visitMethod(access, name, desc, signature, exceptions)
+                return new org.objectweb.asm.MethodVisitor(org.objectweb.asm.Opcodes.ASM9, delegate) {
+                    @Override
+                    void visitMethodInsn(int opcode, String owner, String method, String descriptor, boolean isInterface) {
+                        if ((owner == "java/net/URLEncoder" || owner == "java/net/URLDecoder") &&
+                                descriptor == "(Ljava/lang/String;Ljava/nio/charset/Charset;)Ljava/lang/String;") {
+                            super.visitMethodInsn(org.objectweb.asm.Opcodes.INVOKEVIRTUAL, "java/nio/charset/Charset", "name", "()Ljava/lang/String;", false)
+                            descriptor = "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"
+                        }
+                        super.visitMethodInsn(opcode, owner, method, descriptor, isInterface)
+                    }
+                }
+            }
+        }
+    }
+}
+
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+    variant.instrumentation.transformClassesWith(NewPipeUrlCompatibility, com.android.build.api.instrumentation.InstrumentationScope.ALL) {}
+}

@@ -54,7 +54,7 @@ jobs:
           for path in Path("android/app/build/outputs/androidTest-results").rglob("TEST-*.xml"):
               for case in ET.parse(path).iter("testcase"):
                   error = case.find("failure")
-                  print(case.get("name"), "PASS" if error is None else error.get("message", "")[:1500])
+                  print(case.get("name"), "PASS" if error is None else (error.get("message") or error.text or "FAIL")[:1800])
           PYTHON
       - uses: actions/upload-artifact@v4
         with:
