@@ -87,14 +87,14 @@ public final class MainActivity extends Activity {
   private String query = "", searchMessage = "Busque uma música, artista ou cole um link.";
   private List<Track> results = new ArrayList<>(), visibleTracks = new ArrayList<>();
   private final AtomicInteger searchGeneration = new AtomicInteger();
+  private java.util.concurrent.Future<?> searchTask;
   private String searchProcess;
   private final android.util.LruCache<String, List<Track>> searchCache = new android.util.LruCache<>(24);
 
   private void cancelSearch() {
     if (searchProcess == null) return;
-    String previous = searchProcess;
     searchProcess = null;
-    YoutubeDL.getInstance().destroyProcessById(previous);
+    if (searchTask != null) searchTask.cancel(true);
   }
   private boolean searching, receiverRegistered, visible;
   private Library.Playlist selectedPlaylist;
@@ -168,7 +168,11 @@ public final class MainActivity extends Activity {
                         .setMessage(e.getCause() == null ? e.getErrorCodeName() : DownloadService.friendly(e))
                         .setPositiveButton("Fechar", null);
                     if (track != null && !track.offline() && Online.validSource(track.source)) {
-                      dialog.setNeutralButton("Abrir no YouTube Music", (v, w) ->
+                      dialog.setNeutralButton("Player do YouTube", (v, w) ->
+                          startActivity(new Intent(MainActivity.this, YoutubePlayback.class)
+                              .putExtra("id", track.id.substring(3))));
+                    } else if (track != null && track.id.startsWith("dz_")) {
+                      dialog.setNeutralButton("Ouvir no Deezer", (v, w) ->
                           startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(track.source))));
                     }
                     dialog.show();
@@ -690,7 +694,7 @@ public final class MainActivity extends Activity {
     String info =
         t.artist
             + "  ·  "
-            + (t.offline() ? "Sem internet" : t.id.startsWith("yt_") ? "YouTube Music" : "On-line");
+            + (t.offline() ? "Sem internet" : t.id.startsWith("dz_") ? "Deezer · prévia" : t.id.startsWith("yt_") ? "YouTube Music" : "On-line");
     TextView artist = text(info, 12, MUTED, false);
     artist.setSingleLine(true);
     artist.setEllipsize(TextUtils.TruncateAt.END);
@@ -730,7 +734,7 @@ public final class MainActivity extends Activity {
     addSpace(head, 22);
     chips(
         head,
-        new String[] {"YouTube Music", "Biblioteca"},
+        new String[] {"YouTube Music", "Biblioteca", "Deezer"},
         searchPlatform,
         i -> {
           searchPlatform = i;
@@ -844,17 +848,17 @@ public final class MainActivity extends Activity {
     String process = "search-" + java.util.UUID.randomUUID();
     searchProcess = process;
     renderPage();
-    RiffApplication.SEARCH.execute(() -> {
+    searchTask = RiffApplication.SEARCH.submit(() -> {
       if (generation != searchGeneration.get()) return;
       try {
-        List<Track> found = Online.search(getApplicationContext(), value, process);
+        List<Track> found = MusicCatalog.search(value, platform == 2);
         runOnUiThread(() -> {
           if (generation != searchGeneration.get() || isDestroyed()) return;
           searching = false;
           searchProcess = null;
           results = found;
           if (!found.isEmpty()) searchCache.put(key, new ArrayList<>(found));
-          searchMessage = found.size() + " resultados no YouTube Music";
+          searchMessage = found.size() + (platform == 2 ? " resultados no Deezer · prévias" : " resultados no YouTube Music");
           if (tab == 1) renderPage();
         });
       } catch (Exception e) {
@@ -1096,7 +1100,9 @@ public final class MainActivity extends Activity {
       names.add("Recortar áudio");
       names.add("Exportar áudio");
       names.add("Compartilhar áudio");
-    } else names.add("Baixar para ouvir sem internet");
+    } else if (!t.id.startsWith("dz_")) names.add("Baixar para ouvir sem internet");
+    if (t.id.startsWith("dz_")) names.add("Ouvir no Deezer");
+    if (!t.offline() && t.id.startsWith("yt_")) names.add("Player do YouTube");
     if (selectedPlaylist != null) names.add("Remover desta playlist");
     if (library.find(t.id) != null) names.add("Remover da biblioteca");
     new AlertDialog.Builder(this)
@@ -1105,6 +1111,13 @@ public final class MainActivity extends Activity {
             names.toArray(new String[0]),
             (d, i) -> {
               switch (names.get(i)) {
+                case "Player do YouTube":
+                  if (controller != null) controller.pause();
+                  startActivity(new Intent(this, YoutubePlayback.class).putExtra("id", t.id.substring(3)));
+                  break;
+                case "Ouvir no Deezer":
+                  startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(t.source)));
+                  break;
                 case "Curtir":
                 case "Descurtir":
                   library.toggleLike(t);
@@ -2208,7 +2221,7 @@ public final class MainActivity extends Activity {
     settingsCard(
         page,
         "Sobre o JNA MUSIC",
-        "1.3 para Android · baseado em rootscripts/riff",
+        "1.4 para Android · baseado em rootscripts/riff",
         () ->
             new AlertDialog.Builder(this)
                 .setTitle("JNA MUSIC")

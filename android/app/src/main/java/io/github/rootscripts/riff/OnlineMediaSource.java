@@ -52,7 +52,7 @@ final class OnlineMediaSource extends BaseMediaSource implements MediaSource.Med
             if (track != null && track.offline()) resolved = track.mediaItem();
             else {
               Online.Stream stream =
-                  Online.resolve(context, original.localConfiguration.uri.getQueryParameter("url"));
+                  MusicCatalog.stream(original.localConfiguration.uri.getQueryParameter("url"));
               http.setDefaultRequestProperties(stream.headers);
               for (java.util.Map.Entry<String, String> h : stream.headers.entrySet())
                 if ("User-Agent".equalsIgnoreCase(h.getKey())) http.setUserAgent(h.getValue());

@@ -24,3 +24,6 @@ Lyrics are supplied by [LRCLIB](https://lrclib.net/). Service content is not par
 of this source distribution. All source for the new app and its build scripts
 is supplied alongside the APK. Rebuilding native dependency binaries uses the
 upstream repositories and instructions above.
+
+NewPipeExtractor (v0.27.1) — GPL-3.0-or-later, TeamNewPipe contributors
+https://github.com/TeamNewPipe/NewPipeExtractor

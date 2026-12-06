@@ -3,7 +3,7 @@ pluginManagement {
 }
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-    repositories { google(); mavenCentral() }
+    repositories { google(); mavenCentral(); maven { url "https://jitpack.io"; content { includeGroupByRegex "com.github.[Tt]eam[Nn]ew[Pp]ipe.*" } } }
 }
 rootProject.name = 'Riff Android'
 include ':app'

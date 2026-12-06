@@ -13,6 +13,7 @@ public final class RiffApplication extends Application {
   @Override
   public void onCreate() {
     super.onCreate();
+    MusicCatalog.init();
     Library.get(this);
   }
 }
