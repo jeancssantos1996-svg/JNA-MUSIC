@@ -82,6 +82,8 @@ public final class PlaybackService extends MediaSessionService {
                         .build();
                   }
                 })
+            .setLoadControl(new androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                .setBufferDurationsMs(15000, 50000, 750, 2500).build())
             .setMediaSourceFactory(
                 new androidx.media3.exoplayer.source.MediaSource.Factory() {
                   private final DefaultMediaSourceFactory local =
@@ -136,7 +138,7 @@ public final class PlaybackService extends MediaSessionService {
 
           @Override
           public void onPlayerError(PlaybackException error) {
-            android.util.Log.e("Riff", "Playback error", error);
+            android.util.Log.e("Riff", "Erro de reprodução", error);
           }
         });
     PendingIntent activity =

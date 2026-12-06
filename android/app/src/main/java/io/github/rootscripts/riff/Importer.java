@@ -29,12 +29,12 @@ public final class Importer {
     if (!ext.matches("\\.[a-z0-9]{1,8}")) ext = ".audio";
     File folder = new File(c.getFilesDir(), "music");
     if (!folder.exists() && !folder.mkdirs())
-      throw new IllegalStateException("Could not open your music folder");
+      throw new IllegalStateException("Não foi possível abrir a pasta de músicas");
     File output = new File(folder, id + ext);
     File partial = new File(folder, id + ".importing");
     try (InputStream in = c.getContentResolver().openInputStream(uri);
         FileOutputStream out = new FileOutputStream(partial)) {
-      if (in == null) throw new IllegalStateException("Could not read " + name);
+      if (in == null) throw new IllegalStateException("Não foi possível ler " + name);
       Io.copy(in, out);
     } catch (Exception e) {
       partial.delete();
@@ -42,13 +42,13 @@ public final class Importer {
     }
     if (!partial.renameTo(output)) {
       partial.delete();
-      throw new IllegalStateException("Could not save " + name);
+      throw new IllegalStateException("Não foi possível salvar " + name);
     }
     Track t =
         new Track(
             id,
             name.replaceFirst("\\.[^.]+$", ""),
-            "Unknown artist",
+            "Artista desconhecido",
             Uri.fromFile(output).toString());
     MediaMetadataRetriever meta = new MediaMetadataRetriever();
     try {
@@ -72,7 +72,7 @@ public final class Importer {
         t.artwork = Uri.fromFile(cover).toString();
       }
     } catch (Exception e) {
-      android.util.Log.w("Riff", "No readable audio tags", e);
+      android.util.Log.w("Riff", "Nenhuma informação de áudio encontrada", e);
     } finally {
       meta.release();
     }

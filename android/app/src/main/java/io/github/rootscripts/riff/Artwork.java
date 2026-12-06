@@ -47,7 +47,7 @@ public final class Artwork {
     view.setImageResource(R.mipmap.ic_launcher);
     view.setScaleType(ImageView.ScaleType.FIT_CENTER);
     view.setPadding(10, 10, 10, 10);
-    view.setBackgroundColor(Color.rgb(65 + Math.abs(track.id.hashCode() % 40), 49, 92));
+    view.setBackgroundColor(Color.rgb(16, 16, 16));
     if (key.isEmpty()) return;
     Bitmap bitmap = cache.get(key);
     if (bitmap != null) {

@@ -63,8 +63,8 @@ public final class Track {
     Track t =
         new Track(
             j.optString("id"),
-            j.optString("title", "Untitled"),
-            j.optString("artist", "Unknown artist"),
+            j.optString("title", "Sem título"),
+            j.optString("artist", "Artista desconhecido"),
             j.optString("uri"));
     t.album = j.optString("album");
     t.source = j.optString("source");

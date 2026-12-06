@@ -100,7 +100,7 @@ public final class Lyrics {
       if (conn.getResponseCode() == 404) return "";
       if (conn.getResponseCode() != 200)
         throw new IllegalStateException(
-            "Lyrics service is unavailable. You can import an LRC file.");
+            "O serviço de letras está indisponível. Você pode importar um arquivo LRC.");
       JSONObject j =
           new JSONObject(new String(Io.read(conn.getInputStream()), StandardCharsets.UTF_8));
       String text = j.optString("syncedLyrics");

@@ -13,12 +13,12 @@ import java.util.concurrent.TimeUnit;
 
 public final class Editor {
   public static Track trim(Context c, Track t, double start, double end) throws Exception {
-    if (!t.offline()) throw new IllegalArgumentException("Download the track before editing it.");
+    if (!t.offline()) throw new IllegalArgumentException("Baixe a música antes de editá-la.");
     if (start < 0 || end <= start || (t.duration > 0 && end > t.duration / 1000.0 + 0.5))
-      throw new IllegalArgumentException("Choose a valid start and end time.");
+      throw new IllegalArgumentException("Escolha um início e um fim válidos.");
     Online.init(c);
     File input = new File(Uri.parse(t.uri).getPath());
-    if (!input.isFile()) throw new IllegalArgumentException("Import the track into Riff first.");
+    if (!input.isFile()) throw new IllegalArgumentException("Importe primeiro a música para o JNA MUSIC.");
     String id = "edit_" + UUID.randomUUID();
     File output = new File(new File(c.getFilesDir(), "music"), id + ".mp3");
     File executable = new File(c.getApplicationInfo().nativeLibraryDir, "libffmpeg.so");
@@ -40,7 +40,7 @@ public final class Editor {
                 "-q:a",
                 "2",
                 "-metadata",
-                "title=" + t.title + " (edit)",
+                "title=" + t.title + " (edição)",
                 "-metadata",
                 "artist=" + t.artist,
                 output.getAbsolutePath()));
@@ -77,9 +77,9 @@ public final class Editor {
     if (code != 0 || !output.isFile() || output.length() == 0) {
       output.delete();
       throw new IllegalStateException(
-          "Could not export this selection: " + log.substring(Math.max(0, log.length() - 200)));
+          "Não foi possível exportar o trecho: " + log.substring(Math.max(0, log.length() - 200)));
     }
-    Track edited = new Track(id, t.title + " (edit)", t.artist, Uri.fromFile(output).toString());
+    Track edited = new Track(id, t.title + " (edição)", t.artist, Uri.fromFile(output).toString());
     edited.album = t.album;
     edited.artwork = t.artwork;
     edited.duration = (long) ((end - start) * 1000);

@@ -34,7 +34,7 @@ public final class DownloadService extends Service {
     getSystemService(NotificationManager.class)
         .createNotificationChannel(
             new NotificationChannel(
-                "downloads", "Music downloads", NotificationManager.IMPORTANCE_LOW));
+                "downloads", "Downloads de músicas", NotificationManager.IMPORTANCE_LOW));
   }
 
   private Notification notification(String title, String text, int progress, boolean cancel) {
@@ -57,7 +57,7 @@ public final class DownloadService extends Service {
       b.addAction(
           new Notification.Action.Builder(
                   null,
-                  "Cancel",
+                  "Cancelar",
                   PendingIntent.getService(
                       this,
                       1,
@@ -102,12 +102,12 @@ public final class DownloadService extends Service {
             Track t = Track.from(new JSONObject(json));
             Track existing = Library.get(this).find(t.id);
             if (existing != null && existing.offline()) {
-              event("Already available offline", false, true);
+              event("Esta música já está disponível sem internet", false, true);
               return;
             }
             File folder = new File(getFilesDir(), "music");
             if (!folder.exists() && !folder.mkdirs())
-              throw new IllegalStateException("Could not create the download folder");
+              throw new IllegalStateException("Não foi possível criar a pasta de downloads");
             output = new File(folder, t.id.replaceAll("[^a-zA-Z0-9_-]", "_") + "." + format);
             activeId = "download-" + t.id;
             Online.download(
@@ -125,7 +125,7 @@ public final class DownloadService extends Service {
                             2,
                             notification(
                                 t.title,
-                                "Downloading • " + progress.intValue() + "%",
+                                "Baixando • " + progress.intValue() + "%",
                                 progress.intValue(),
                                 true));
                     event(t.title + " • " + progress.intValue() + "%", false, false);
@@ -135,13 +135,13 @@ public final class DownloadService extends Service {
             t.uri = Uri.fromFile(output).toString();
             Artwork.keepOffline(this, t);
             Library.get(this).put(t);
-            event("Saved offline: " + t.title, false, true);
+            event("Disponível sem internet: " + t.title, false, true);
           } catch (Exception e) {
             if (output != null) cleanup(output);
             event(
                 e instanceof YoutubeDL.CanceledException
-                    ? "Download cancelled"
-                    : "Download failed: " + friendly(e),
+                    ? "Download cancelado"
+                    : "Falha no download: " + friendly(e),
                 true,
                 true);
           } finally {
@@ -170,7 +170,7 @@ public final class DownloadService extends Service {
 
   public static String friendly(Exception e) {
     String m = e.getMessage();
-    if (m == null || m.isBlank()) return "Please try again.";
+    if (m == null || m.isBlank()) return "Tente novamente.";
     return m.length() > 350 ? m.substring(m.length() - 350) : m;
   }
 

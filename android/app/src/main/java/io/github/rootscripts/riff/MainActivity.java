@@ -67,12 +67,12 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public final class MainActivity extends Activity {
-  private static final int BG = 0xff121212,
-      SURFACE = 0xff202020,
-      HIGH = 0xff303030,
-      TEXT = 0xffeeedf1,
-      MUTED = 0xffcac4d0;
-  private int accent = 0xff1ed760;
+  private static final int BG = Color.BLACK,
+      SURFACE = 0xff101010,
+      HIGH = 0xff242424,
+      TEXT = Color.WHITE,
+      MUTED = 0xffe0e0e0;
+  private static final int accent = Color.WHITE;
   private final Handler handler = new Handler(Looper.getMainLooper());
   private Library library;
   private SharedPreferences settings;
@@ -87,7 +87,17 @@ public final class MainActivity extends Activity {
   private String query = "", searchMessage = "Busque uma música, artista ou cole um link.";
   private List<Track> results = new ArrayList<>(), visibleTracks = new ArrayList<>();
   private final AtomicInteger searchGeneration = new AtomicInteger();
-  private volatile String searchProcess;
+  private String searchProcess;
+  private int pendingSearches;
+  private final android.util.LruCache<String, List<Track>> searchCache = new android.util.LruCache<>(24);
+
+  private void cancelSearch() {
+    if (searchProcess == null) return;
+    String previous = searchProcess;
+    searchProcess = null;
+    for (String suffix : new String[] {"-yt", "-sc"})
+      YoutubeDL.getInstance().destroyProcessById(previous + suffix);
+  }
   private boolean searching, receiverRegistered, visible;
   private Library.Playlist selectedPlaylist;
   private String selectedAlbum;
@@ -112,7 +122,7 @@ public final class MainActivity extends Activity {
           if (intent.getBooleanExtra("done", false)) {
             if (intent.getBooleanExtra("error", false)) error("Download", message);
             else toast(message);
-            if (tab == 0 || tab == 2) renderPage();
+            if (tab == 0 || tab == 2 || tab == 4) renderPage();
           }
         }
       };
@@ -132,7 +142,6 @@ public final class MainActivity extends Activity {
     super.onCreate(state);
     library = Library.get(this);
     settings = getSharedPreferences("settings", MODE_PRIVATE);
-    accent = settings.getInt("accent", accent);
     if (state != null) {
       tab = state.getInt("tab");
       homeFilter = state.getInt("filter");
@@ -156,15 +165,15 @@ public final class MainActivity extends Activity {
                   @Override
                   public void onPlayerError(PlaybackException e) {
                     error(
-                        "Couldn't play this track",
-                        "Check your connection or download the track for offline listening.\n\n"
+                        "Não foi possível reproduzir a música",
+                        "Verifique sua conexão ou baixe a música para ouvir sem internet.\n\n"
                             + e.getErrorCodeName());
                   }
                 });
             updatePlayback();
             handleIntent(getIntent());
           } catch (Exception e) {
-            error("Player unavailable", DownloadService.friendly(e));
+            error("Reprodutor indisponível", DownloadService.friendly(e));
           }
         },
         this::runOnUiThread);
@@ -194,6 +203,7 @@ public final class MainActivity extends Activity {
     androidx.core.content.ContextCompat.registerReceiver(
         this, downloads, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
     receiverRegistered = true;
+    if (tab == 4) renderPage();
     handler.post(ticker);
   }
 
@@ -212,7 +222,8 @@ public final class MainActivity extends Activity {
   protected void onDestroy() {
     if (playerDialog != null) playerDialog.dismiss();
     if (lyricsDialog != null) lyricsDialog.dismiss();
-    if (searchProcess != null) YoutubeDL.getInstance().destroyProcessById(searchProcess);
+    searchGeneration.incrementAndGet();
+    cancelSearch();
     MediaController.releaseFuture(controllerFuture);
     super.onDestroy();
   }
@@ -288,11 +299,11 @@ public final class MainActivity extends Activity {
   }
 
   private TextView button(String label, boolean primary, Runnable action) {
-    TextView b = text(label, 14, primary ? 0xff102519 : accent, true);
+    TextView b = text(label, 14, primary ? TEXT : accent, true);
     b.setGravity(Gravity.CENTER);
     b.setPadding(dp(20), dp(14), dp(20), dp(14));
     b.setMinHeight(dp(48));
-    clickable(b, primary ? accent : HIGH, 26, action);
+    clickable(b, primary ? HIGH : SURFACE, 26, action);
     return b;
   }
 
@@ -358,7 +369,7 @@ public final class MainActivity extends Activity {
     root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
     mini = row();
     mini.setPadding(dp(10), dp(8), dp(6), dp(8));
-    clickable(mini, 0xff34303f, 20, this::showPlayer);
+    clickable(mini, SURFACE, 20, this::showPlayer);
     LinearLayout.LayoutParams mp = size(-1, 72);
     mp.setMargins(dp(12), dp(5), dp(12), dp(5));
     root.addView(mini, mp);
@@ -367,23 +378,23 @@ public final class MainActivity extends Activity {
     mini.addView(miniArt, size(48, 48));
     LinearLayout labels = column();
     labels.setPadding(dp(12), 0, dp(8), 0);
-    miniTitle = text("Nothing playing yet", 14, TEXT, true);
+    miniTitle = text("Nenhuma música tocando", 14, TEXT, true);
     miniTitle.setSingleLine(true);
     miniTitle.setEllipsize(TextUtils.TruncateAt.END);
-    miniArtist = text("Pick a track to start", 12, MUTED, false);
+    miniArtist = text("Escolha uma música para começar", 12, MUTED, false);
     miniArtist.setSingleLine(true);
     labels.addView(miniTitle);
     addSpace(labels, 4);
     labels.addView(miniArtist);
     mini.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
     FrameLayout play =
-        iconButton("play", "Play or pause", accent, Color.TRANSPARENT, 48, this::togglePlayback);
+        iconButton("play", "Reproduzir ou pausar", accent, Color.TRANSPARENT, 48, this::togglePlayback);
     miniPlay = (Icon) play.getChildAt(0);
     mini.addView(play);
     mini.addView(
         iconButton(
             "next",
-            "Next track",
+            "Próxima música",
             TEXT,
             Color.TRANSPARENT,
             44,
@@ -400,14 +411,14 @@ public final class MainActivity extends Activity {
 
   private void renderNav() {
     nav.removeAllViews();
-    String[] names = {"Biblioteca", "Buscar", "Playlists", "Configurações"};
-    String[] icons = {"library", "search", "playlist", "settings"};
+    String[] names = {"Biblioteca", "Buscar", "Playlists", "Ajustes", "Baixadas"};
+    String[] icons = {"library", "search", "playlist", "settings", "download"};
     for (int i = 0; i < names.length; i++) {
       int target = i;
       LinearLayout item = column();
       item.setGravity(Gravity.CENTER);
       FrameLayout pill = new FrameLayout(this);
-      rounded(pill, i == tab ? 0xff4a3b63 : Color.TRANSPARENT, 18);
+      rounded(pill, i == tab ? HIGH : Color.TRANSPARENT, 18);
       pill.addView(
           new Icon(this, icons[i], i == tab ? accent : MUTED),
           new FrameLayout.LayoutParams(dp(23), dp(23), Gravity.CENTER));
@@ -438,6 +449,7 @@ public final class MainActivity extends Activity {
     if (tab == 0) renderHome();
     else if (tab == 1) renderSearch();
     else if (tab == 2) renderPlaylists();
+    else if (tab == 4) renderDownloads();
     else renderSettings();
   }
 
@@ -456,10 +468,10 @@ public final class MainActivity extends Activity {
     LinearLayout r = row();
     for (int i = 0; i < labels.length; i++) {
       int value = i;
-      TextView chip = text(labels[i], 12, i == selected ? 0xff102519 : MUTED, true);
+      TextView chip = text(labels[i], 12, i == selected ? TEXT : MUTED, true);
       chip.setGravity(Gravity.CENTER);
-      chip.setPadding(dp(12), dp(11), dp(12), dp(11));
-      clickable(chip, i == selected ? accent : HIGH, 20, () -> action.accept(value));
+      chip.setPadding(dp(2), dp(8), dp(2), dp(8));
+      clickable(chip, i == selected ? HIGH : SURFACE, 20, () -> action.accept(value));
       LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(42), 1);
       if (i > 0) p.leftMargin = dp(8);
       r.addView(chip, p);
@@ -471,12 +483,12 @@ public final class MainActivity extends Activity {
     LinearLayout header = paddedColumn();
     LinearLayout top = row();
     top.addView(
-        heading("Made for humans", selectedAlbum == null ? "Your library" : selectedAlbum),
+        heading("Sua coleção", selectedAlbum == null ? "Sua biblioteca" : selectedAlbum),
         new LinearLayout.LayoutParams(0, -2, 1));
     top.addView(
         iconButton(
             selectedAlbum == null ? "plus" : "back",
-            selectedAlbum == null ? "Import music" : "Back to albums",
+            selectedAlbum == null ? "Importar músicas" : "Voltar aos álbuns",
             accent,
             HIGH,
             48,
@@ -494,18 +506,18 @@ public final class MainActivity extends Activity {
       hero.setPadding(dp(22), dp(22), dp(16), dp(22));
       GradientDrawable gradient =
           new GradientDrawable(
-              GradientDrawable.Orientation.TL_BR, new int[] {0xff4f378b, 0xff312548});
+              GradientDrawable.Orientation.TL_BR, new int[] {HIGH, SURFACE});
       gradient.setCornerRadius(dp(26));
       hero.setBackground(gradient);
       LinearLayout copy = column();
-      copy.addView(text("Your music.\nYour way.", 26, 0xfff2e9ff, true));
+      copy.addView(text("Sua música.\nDo seu jeito.", 26, TEXT, true));
       addSpace(copy, 10);
       copy.addView(
-          text(library.offline().size() + " tracks • always with you", 12, 0xffddcee9, false));
+          text(library.offline().size() + " músicas disponíveis sem internet", 12, MUTED, false));
       addSpace(copy, 16);
       copy.addView(
           button(
-              all.isEmpty() ? "＋  Import music" : "Shuffle library",
+              all.isEmpty() ? "＋  Importar músicas" : "Ouvir em ordem aleatória",
               true,
               () -> {
                 if (all.isEmpty()) importMenu();
@@ -521,7 +533,7 @@ public final class MainActivity extends Activity {
       addSpace(header, 22);
       chips(
           header,
-          new String[] {"All tracks", "Liked", "Albums"},
+          new String[] {"Todas", "Curtidas", "Álbuns"},
           homeFilter,
           i -> {
             homeFilter = i;
@@ -536,7 +548,7 @@ public final class MainActivity extends Activity {
         if (t.offline())
           albums
               .computeIfAbsent(
-                  t.album.isBlank() ? "Unknown album" : t.album, k -> new ArrayList<>())
+                  t.album.isBlank() ? "Álbum desconhecido" : t.album, k -> new ArrayList<>())
               .add(t);
       for (Map.Entry<String, List<Track>> entry : albums.entrySet()) {
         LinearLayout card = row();
@@ -548,7 +560,7 @@ public final class MainActivity extends Activity {
         LinearLayout copy = column();
         copy.setPadding(dp(14), 0, 0, 0);
         copy.addView(text(entry.getKey(), 16, TEXT, true));
-        copy.addView(text(entry.getValue().size() + " tracks", 12, MUTED, false));
+        copy.addView(text(entry.getValue().size() + " músicas", 12, MUTED, false));
         card.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
         clickable(
             card,
@@ -562,7 +574,7 @@ public final class MainActivity extends Activity {
         addSpace(header, 8);
       }
       if (albums.isEmpty())
-        empty(header, "Albums live here", "Import music with album tags to see your albums.");
+        empty(header, "Seus álbuns", "Importe músicas com o nome do álbum para vê-las aqui.");
       body.addView(scroll(header));
       return;
     }
@@ -570,13 +582,13 @@ public final class MainActivity extends Activity {
     if (selectedAlbum != null) {
       tracks = new ArrayList<>();
       for (Track t : all)
-        if ((t.album.isBlank() ? "Unknown album" : t.album).equals(selectedAlbum) && t.offline())
+        if ((t.album.isBlank() ? "Álbum desconhecido" : t.album).equals(selectedAlbum) && t.offline())
           tracks.add(t);
     }
     tracks.sort(Comparator.comparing(t -> t.title.toLowerCase(Locale.ROOT)));
     header.addView(
         text(
-            (homeFilter == 1 ? "Liked songs" : "Tracks") + "  ·  " + tracks.size(),
+            (homeFilter == 1 ? "Músicas curtidas" : "Músicas") + "  ·  " + tracks.size(),
             16,
             TEXT,
             true));
@@ -584,10 +596,10 @@ public final class MainActivity extends Activity {
     if (tracks.isEmpty())
       empty(
           header,
-          homeFilter == 1 ? "Keep your favorites close" : "Bring your music along",
+          homeFilter == 1 ? "Suas favoritas" : "Sua biblioteca está vazia",
           homeFilter == 1
-              ? "Tap the heart on any track to save it here."
-              : "Import audio from your phone, or find your next favorite in Search.");
+              ? "Toque no coração de uma música para salvá-la aqui."
+              : "Importe músicas do celular ou encontre uma faixa na aba Buscar.");
     showTracks(header, tracks);
   }
 
@@ -673,7 +685,7 @@ public final class MainActivity extends Activity {
     String info =
         t.artist
             + "  ·  "
-            + (t.offline() ? "Offline" : t.id.startsWith("sc_") ? "SoundCloud" : "YouTube");
+            + (t.offline() ? "Sem internet" : t.id.startsWith("sc_") ? "SoundCloud" : "YouTube");
     TextView artist = text(info, 12, MUTED, false);
     artist.setSingleLine(true);
     artist.setEllipsize(TextUtils.TruncateAt.END);
@@ -685,9 +697,26 @@ public final class MainActivity extends Activity {
     }
     row.addView(
         iconButton(
-            "more", "Options for " + t.title, MUTED, Color.TRANSPARENT, 48, () -> trackMenu(t)));
+            "more", "Opções de " + t.title, MUTED, Color.TRANSPARENT, 48, () -> trackMenu(preferred(t))));
     clickable(row, Color.TRANSPARENT, 12, () -> play(queue, index, false));
     return row;
+  }
+
+  private void renderDownloads() {
+    LinearLayout header = paddedColumn();
+    List<Track> tracks = new ArrayList<>();
+    for (Track track : library.offline()) {
+      if (!track.source.isEmpty() && track.uri.startsWith("file:")) {
+        String path = Uri.parse(track.uri).getPath();
+        if (path != null && new File(path).isFile()) tracks.add(track);
+      }
+    }
+    header.addView(heading("Para ouvir sem internet", "Baixadas"));
+    addSpace(header, 16);
+    if (tracks.isEmpty())
+      empty(header, "Nenhuma música baixada", "Na aba Buscar, abra ⋮ ao lado da música e toque em Baixar para ouvir sem internet.");
+    else header.addView(button("Reproduzir tudo", true, () -> play(tracks, 0, false)));
+    showTracks(header, tracks);
   }
 
   private void renderSearch() {
@@ -702,7 +731,7 @@ public final class MainActivity extends Activity {
           searchPlatform = i;
           searchGeneration.incrementAndGet();
           searching = false;
-          if (searchProcess != null) YoutubeDL.getInstance().destroyProcessById(searchProcess);
+          cancelSearch();
           results = new ArrayList<>();
           searchMessage = "Busque uma música, artista ou cole um link.";
           if (!query.trim().isEmpty()) runSearch();
@@ -741,8 +770,8 @@ public final class MainActivity extends Activity {
         iconButton(
             "search",
             "Buscar músicas",
-            0xff102519,
-            accent,
+            TEXT,
+            HIGH,
             50,
             () -> {
               hideKeyboard();
@@ -779,10 +808,10 @@ public final class MainActivity extends Activity {
     String value = query.trim();
     if (value.isEmpty()) return;
     if (value.startsWith("http") && !Online.validSource(value)) {
-      error("Unsupported link", "Paste a secure YouTube or SoundCloud link.");
+      error("Link incompatível", "Cole um link HTTPS do YouTube ou do SoundCloud.");
       return;
     }
-    if (searchProcess != null) YoutubeDL.getInstance().destroyProcessById(searchProcess);
+    cancelSearch();
     int generation = searchGeneration.incrementAndGet();
     int platform = searchPlatform;
     if (platform == 2) {
@@ -796,38 +825,50 @@ public final class MainActivity extends Activity {
       renderPage();
       return;
     }
-    searching = true;
+    String key = platform + "|" + value;
+    List<Track> cached = searchCache.get(key);
+    if (cached != null) {
+      results = new ArrayList<>(cached);
+      searching = false;
+      searchMessage = results.size() + " resultados";
+      renderPage();
+      return;
+    }
     results = new ArrayList<>();
-    String process = "search-" + generation;
+    searching = true;
+    String process = "search-" + java.util.UUID.randomUUID();
     searchProcess = process;
+    boolean both = platform == 0 && !Online.validSource(value);
+    pendingSearches = both ? 2 : 1;
+    boolean[] failed = {false};
     renderPage();
-    RiffApplication.IO.execute(
-        () -> {
-          try {
-            List<Track> tracks = platform == 0
-                ? Online.searchAll(this, value, process)
-                : Online.search(this, value, platform == 1, process);
-            runOnUiThread(
-                () -> {
-                  if (generation != searchGeneration.get() || isDestroyed()) return;
-                  results = tracks;
-                  searching = false;
-                  searchMessage = tracks.size() + " resultados · toque para ouvir ou ⋮ para baixar";
-                  if (tab == 1) renderPage();
-                });
-          } catch (Exception e) {
-            runOnUiThread(
-                () -> {
-                  if (generation != searchGeneration.get() || isDestroyed()) return;
-                  searching = false;
-                  searchMessage =
-                      "Couldn't search. Check your connection or update the download engine in"
-                          + " Settings.";
-                  if (tab == 1) renderPage();
-                  error("Search unavailable", DownloadService.friendly(e));
-                });
+    for (boolean sc : both ? new boolean[] {false, true} : new boolean[] {platform == 1}) {
+      RiffApplication.SEARCH.execute(() -> {
+        if (generation != searchGeneration.get()) return;
+        List<Track> found = null;
+        try {
+          found = Online.search(getApplicationContext(), value, sc, process + (sc ? "-sc" : "-yt"));
+        } catch (Exception ignored) {
+          // The other provider may still return results.
+        }
+        List<Track> batch = found;
+        runOnUiThread(() -> {
+          if (generation != searchGeneration.get() || isDestroyed()) return;
+          if (batch == null) failed[0] = true;
+          else results.addAll(batch);
+          searching = --pendingSearches > 0;
+          searchMessage = results.size() + " resultados";
+          if (!searching) {
+            searchProcess = null;
+            if (!failed[0] && !results.isEmpty()) searchCache.put(key, new ArrayList<>(results));
+            if (failed[0]) searchMessage = results.isEmpty()
+                ? "Busca indisponível. Confira sua conexão e tente novamente."
+                : searchMessage + " · Uma das fontes está indisponível.";
           }
+          if (tab == 1) renderPage();
         });
+      });
+    }
   }
 
   private void renderPlaylists() {
@@ -838,7 +879,7 @@ public final class MainActivity extends Activity {
       top.addView(
           iconButton(
               "back",
-              "All playlists",
+              "Todas as playlists",
               accent,
               HIGH,
               48,
@@ -846,13 +887,13 @@ public final class MainActivity extends Activity {
                 selectedPlaylist = null;
                 renderPage();
               }));
-      LinearLayout copy = heading("Your collection", selected.name);
+      LinearLayout copy = heading("Sua coleção", selected.name);
       copy.setPadding(dp(14), 0, 0, 0);
       top.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
       top.addView(
           iconButton(
               "more",
-              "Playlist options",
+              "Opções da playlist",
               MUTED,
               Color.TRANSPARENT,
               48,
@@ -862,24 +903,24 @@ public final class MainActivity extends Activity {
       List<Track> tracks = library.contents(selected);
       LinearLayout actions = row();
       actions.addView(
-          button("Play all", true, () -> play(tracks, 0, false)),
+          button("Reproduzir tudo", true, () -> play(tracks, 0, false)),
           new LinearLayout.LayoutParams(0, dp(48), 1));
       LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(48), 1);
       p.leftMargin = dp(10);
-      actions.addView(button("Add songs", false, () -> pickSongs(selected)), p);
+      actions.addView(button("Adicionar músicas", false, () -> pickSongs(selected)), p);
       head.addView(actions);
       addSpace(head, 20);
-      head.addView(text(tracks.size() + " tracks", 13, MUTED, false));
-      if (tracks.isEmpty()) empty(head, "Make it yours", "Add a few songs to start your playlist.");
+      head.addView(text(tracks.size() + " músicas", 13, MUTED, false));
+      if (tracks.isEmpty()) empty(head, "Sua playlist", "Adicione músicas para começar sua playlist.");
       showTracks(head, tracks);
       return;
     }
     LinearLayout head = paddedColumn();
     LinearLayout top = row();
     top.addView(
-        heading("Every mood, one place", "Playlists"), new LinearLayout.LayoutParams(0, -2, 1));
+        heading("Suas seleções", "Playlists"), new LinearLayout.LayoutParams(0, -2, 1));
     top.addView(
-        iconButton("plus", "Create playlist", accent, HIGH, 48, () -> createPlaylist(null)));
+        iconButton("plus", "Criar playlist", accent, HIGH, 48, () -> createPlaylist(null)));
     head.addView(top);
     addSpace(head, 26);
     for (Library.Playlist playlist : library.playlists()) {
@@ -887,7 +928,7 @@ public final class MainActivity extends Activity {
       card.setPadding(dp(16), dp(16), dp(6), dp(16));
       rounded(card, SURFACE, 22);
       FrameLayout symbol = new FrameLayout(this);
-      rounded(symbol, 0xff4f378b, 16);
+      rounded(symbol, HIGH, 16);
       symbol.addView(
           new Icon(this, "playlist", accent),
           new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER));
@@ -899,12 +940,12 @@ public final class MainActivity extends Activity {
       title.setEllipsize(TextUtils.TruncateAt.END);
       copy.addView(title);
       addSpace(copy, 5);
-      copy.addView(text(playlist.ids.size() + " tracks", 13, MUTED, false));
+      copy.addView(text(playlist.ids.size() + " músicas", 13, MUTED, false));
       card.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
       card.addView(
           iconButton(
               "more",
-              "Options for " + playlist.name,
+              "Opções de " + playlist.name,
               MUTED,
               Color.TRANSPARENT,
               48,
@@ -923,21 +964,21 @@ public final class MainActivity extends Activity {
     if (library.playlists().isEmpty()) {
       empty(
           head,
-          "Soundtrack your day",
-          "Create a playlist for late nights, long walks, or whatever you're feeling.");
-      head.addView(button("Create a playlist", true, () -> createPlaylist(null)));
+          "Suas playlists",
+          "Crie uma playlist para reunir suas músicas favoritas.");
+      head.addView(button("Criar uma playlist", true, () -> createPlaylist(null)));
     }
     body.addView(scroll(head));
   }
 
   private void createPlaylist(Track add) {
-    EditText field = input("Playlist name", "");
+    EditText field = input("Nome da playlist", "");
     AlertDialog dialog =
         new AlertDialog.Builder(this)
-            .setTitle("New playlist")
+            .setTitle("Nova playlist")
             .setView(dialogContent(field))
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Create", null)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Criar", null)
             .create();
     dialog.setOnShowListener(
         w ->
@@ -947,13 +988,13 @@ public final class MainActivity extends Activity {
                     v -> {
                       String name = field.getText().toString().trim();
                       if (name.isEmpty()) {
-                        field.setError("Give your playlist a name");
+                        field.setError("Dê um nome à playlist");
                         return;
                       }
                       Library.Playlist p = library.createPlaylist(name);
                       if (add != null) library.add(p, add);
                       dialog.dismiss();
-                      toast("Playlist created");
+                      toast("Playlist criada");
                       if (tab == 2) renderPage();
                     }));
     dialog.show();
@@ -962,7 +1003,7 @@ public final class MainActivity extends Activity {
   private void pickSongs(Library.Playlist p) {
     List<Track> tracks = library.all();
     if (tracks.isEmpty()) {
-      toast("Import or save a song first");
+      toast("Importe ou salve uma música primeiro");
       return;
     }
     String[] titles = new String[tracks.size()];
@@ -972,11 +1013,11 @@ public final class MainActivity extends Activity {
       selected[i] = p.ids.contains(tracks.get(i).id);
     }
     new AlertDialog.Builder(this)
-        .setTitle("Songs in " + p.name)
+        .setTitle("Músicas em " + p.name)
         .setMultiChoiceItems(titles, selected, (d, i, checked) -> selected[i] = checked)
-        .setNegativeButton("Cancel", null)
+        .setNegativeButton("Cancelar", null)
         .setPositiveButton(
-            "Save",
+            "Salvar",
             (d, w) -> {
               for (int i = 0; i < tracks.size(); i++)
                 if (selected[i]) library.add(p, tracks.get(i));
@@ -990,16 +1031,16 @@ public final class MainActivity extends Activity {
     List<Library.Playlist> playlists = library.playlists();
     String[] names = new String[playlists.size() + 1];
     for (int i = 0; i < playlists.size(); i++) names[i] = playlists.get(i).name;
-    names[names.length - 1] = "＋ New playlist";
+    names[names.length - 1] = "＋ Nova playlist";
     new AlertDialog.Builder(this)
-        .setTitle("Add to playlist")
+        .setTitle("Adicionar à playlist")
         .setItems(
             names,
             (d, i) -> {
               if (i == playlists.size()) createPlaylist(t);
               else {
                 library.add(playlists.get(i), t);
-                toast("Added to " + playlists.get(i).name);
+                toast("Adicionada a " + playlists.get(i).name);
               }
             })
         .show();
@@ -1009,16 +1050,16 @@ public final class MainActivity extends Activity {
     new AlertDialog.Builder(this)
         .setTitle(p.name)
         .setItems(
-            new String[] {"Rename", "Delete playlist"},
+            new String[] {"Renomear", "Excluir playlist"},
             (d, i) -> {
               if (i == 0) {
-                EditText field = input("Playlist name", p.name);
+                EditText field = input("Nome da playlist", p.name);
                 new AlertDialog.Builder(this)
-                    .setTitle("Rename playlist")
+                    .setTitle("Renomear playlist")
                     .setView(dialogContent(field))
-                    .setNegativeButton("Cancel", null)
+                    .setNegativeButton("Cancelar", null)
                     .setPositiveButton(
-                        "Save",
+                        "Salvar",
                         (a, w) -> {
                           String name = field.getText().toString().trim();
                           if (!name.isEmpty()) {
@@ -1029,11 +1070,11 @@ public final class MainActivity extends Activity {
                     .show();
               } else
                 new AlertDialog.Builder(this)
-                    .setTitle("Delete " + p.name + "?")
-                    .setMessage("Your music files stay in your library.")
-                    .setNegativeButton("Cancel", null)
+                    .setTitle("Excluir " + p.name + "?")
+                    .setMessage("Seus arquivos de música continuam na biblioteca.")
+                    .setNegativeButton("Cancelar", null)
                     .setPositiveButton(
-                        "Delete",
+                        "Excluir",
                         (a, w) -> {
                           library.delete(p);
                           selectedPlaylist = null;
@@ -1048,34 +1089,34 @@ public final class MainActivity extends Activity {
     List<String> names =
         new ArrayList<>(
             List.of(
-                library.liked(t.id) ? "Unlike" : "Like",
-                "Add to playlist",
-                "Play next",
-                "Lyrics",
-                "Edit track details"));
+                library.liked(t.id) ? "Descurtir" : "Curtir",
+                "Adicionar à playlist",
+                "Reproduzir a seguir",
+                "Letra",
+                "Editar informações da música"));
     if (t.offline()) {
-      names.add("Trim audio");
-      names.add("Export audio");
-      names.add("Share audio");
-    } else names.add("Download for offline listening");
-    if (selectedPlaylist != null) names.add("Remove from this playlist");
-    if (library.find(t.id) != null) names.add("Remove from library");
+      names.add("Recortar áudio");
+      names.add("Exportar áudio");
+      names.add("Compartilhar áudio");
+    } else names.add("Baixar para ouvir sem internet");
+    if (selectedPlaylist != null) names.add("Remover desta playlist");
+    if (library.find(t.id) != null) names.add("Remover da biblioteca");
     new AlertDialog.Builder(this)
         .setTitle(t.title)
         .setItems(
             names.toArray(new String[0]),
             (d, i) -> {
               switch (names.get(i)) {
-                case "Like":
-                case "Unlike":
+                case "Curtir":
+                case "Descurtir":
                   library.toggleLike(t);
                   updatePlayback();
                   if (tab == 0) renderPage();
                   break;
-                case "Add to playlist":
+                case "Adicionar à playlist":
                   addToPlaylist(t);
                   break;
-                case "Play next":
+                case "Reproduzir a seguir":
                   if (controller != null) {
                     library.put(t);
                     controller.addMediaItem(
@@ -1083,25 +1124,25 @@ public final class MainActivity extends Activity {
                             ? 0
                             : controller.getCurrentMediaItemIndex() + 1,
                         preferred(t).mediaItem());
-                    toast("Added to queue");
+                    toast("Adicionada à fila");
                   }
                   break;
-                case "Lyrics":
+                case "Letra":
                   showLyrics(t);
                   break;
-                case "Edit track details":
+                case "Editar informações da música":
                   editDetails(t);
                   break;
-                case "Download for offline listening":
+                case "Baixar para ouvir sem internet":
                   download(t);
                   break;
-                case "Trim audio":
+                case "Recortar áudio":
                   trimDialog(t);
                   break;
-                case "Export audio":
+                case "Exportar áudio":
                   export(t);
                   break;
-                case "Share audio":
+                case "Compartilhar áudio":
                   {
                     Uri uri =
                         androidx.core.content.FileProvider.getUriForFile(
@@ -1114,22 +1155,22 @@ public final class MainActivity extends Activity {
                                 .setType("audio/*")
                                 .putExtra(Intent.EXTRA_STREAM, uri)
                                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-                            "Share audio"));
+                            "Compartilhar áudio"));
                     break;
                   }
-                case "Remove from this playlist":
+                case "Remover desta playlist":
                   library.remove(selectedPlaylist, t.id);
                   renderPage();
                   break;
-                case "Remove from library":
+                case "Remover da biblioteca":
                   new AlertDialog.Builder(this)
-                      .setTitle("Remove this track?")
+                      .setTitle("Remover esta música?")
                       .setMessage(
-                          "This removes it from Riff and your playlists. Export a copy first if you"
-                              + " want to keep it outside the app.")
-                      .setNegativeButton("Cancel", null)
+                          "A música será removida da biblioteca e das playlists. Exporte uma cópia"
+                              + " para guardá-la fora do aplicativo.")
+                      .setNegativeButton("Cancelar", null)
                       .setPositiveButton(
-                          "Remove",
+                          "Remover",
                           (a, w) -> {
                             library.forget(t.id);
                             if (t.uri.startsWith("file:")) {
@@ -1150,20 +1191,20 @@ public final class MainActivity extends Activity {
 
   private void editDetails(Track t) {
     LinearLayout content = paddedColumn();
-    EditText title = input("Title", t.title),
-        artist = input("Artist", t.artist),
-        album = input("Album", t.album);
+    EditText title = input("Título", t.title),
+        artist = input("Artista", t.artist),
+        album = input("Álbum", t.album);
     content.addView(title);
     addSpace(content, 12);
     content.addView(artist);
     addSpace(content, 12);
     content.addView(album);
     new AlertDialog.Builder(this)
-        .setTitle("Track details")
+        .setTitle("Informações da música")
         .setView(content)
-        .setNegativeButton("Cancel", null)
+        .setNegativeButton("Cancelar", null)
         .setPositiveButton(
-            "Save",
+            "Salvar",
             (d, w) -> {
               if (!title.getText().toString().trim().isEmpty())
                 t.title = title.getText().toString().trim();
@@ -1177,17 +1218,17 @@ public final class MainActivity extends Activity {
 
   private void play(List<Track> queue, int start, boolean shuffle) {
     if (controller == null) {
-      toast("Player is connecting…");
+      toast("Conectando ao reprodutor…");
       return;
     }
     if (queue.isEmpty()) {
-      toast("Add some music first");
+      toast("Adicione uma música primeiro");
       return;
     }
     List<MediaItem> items = new ArrayList<>();
+    library.rememberQueue(queue);
     for (Track track : queue) {
       Track t = preferred(track);
-      if (library.find(t.id) == null) library.put(t);
       items.add(t.mediaItem());
     }
     controller.setShuffleModeEnabled(shuffle);
@@ -1230,7 +1271,7 @@ public final class MainActivity extends Activity {
     if (track == null) return;
     miniTitle.setText(track.title);
     miniArtist.setText(
-        controller.getPlaybackState() == Player.STATE_BUFFERING ? "Loading audio…" : track.artist);
+        controller.getPlaybackState() == Player.STATE_BUFFERING ? "Carregando áudio…" : track.artist);
     miniPlay.kind(controller.getPlayWhenReady() ? "pause" : "play");
     if (!track.id.equals(miniArt.getContentDescription())) {
       Artwork.load(miniArt, track);
@@ -1278,17 +1319,17 @@ public final class MainActivity extends Activity {
     LinearLayout content = paddedColumn();
     content.setBackgroundColor(BG);
     LinearLayout top = row();
-    top.addView(iconButton("down", "Close player", TEXT, HIGH, 48, () -> playerDialog.dismiss()));
-    TextView label = text("NOW PLAYING", 12, MUTED, true);
+    top.addView(iconButton("down", "Fechar reprodutor", TEXT, HIGH, 48, () -> playerDialog.dismiss()));
+    TextView label = text("TOCANDO AGORA", 12, MUTED, true);
     label.setLetterSpacing(.15f);
     label.setGravity(Gravity.CENTER);
-    label.setContentDescription("Open playback queue");
+    label.setContentDescription("Abrir fila de reprodução");
     label.setOnClickListener(v -> showQueue());
     top.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
     top.addView(
         iconButton(
             "more",
-            "Track options",
+            "Opções da música",
             TEXT,
             Color.TRANSPARENT,
             48,
@@ -1327,7 +1368,7 @@ public final class MainActivity extends Activity {
     FrameLayout like =
         iconButton(
             "heart",
-            "Like this track",
+            "Curtir esta música",
             accent,
             HIGH,
             48,
@@ -1377,7 +1418,7 @@ public final class MainActivity extends Activity {
     FrameLayout shuffle =
         iconButton(
             "shuffle",
-            "Toggle shuffle",
+            "Alternar ordem aleatória",
             MUTED,
             Color.TRANSPARENT,
             48,
@@ -1390,13 +1431,13 @@ public final class MainActivity extends Activity {
     controls.addView(
         iconButton(
             "prev",
-            "Previous track",
+            "Música anterior",
             TEXT,
             Color.TRANSPARENT,
             52,
             () -> controller.seekToPrevious()));
     FrameLayout play =
-        iconButton("play", "Play or pause", 0xff102519, accent, 80, this::togglePlayback);
+        iconButton("play", "Reproduzir ou pausar", TEXT, HIGH, 80, this::togglePlayback);
     playerPlay = (Icon) play.getChildAt(0);
     playerPlay.setLayoutParams(new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER));
     LinearLayout.LayoutParams pp = size(80, 80);
@@ -1405,7 +1446,7 @@ public final class MainActivity extends Activity {
     controls.addView(
         iconButton(
             "next",
-            "Next track",
+            "Próxima música",
             TEXT,
             Color.TRANSPARENT,
             52,
@@ -1413,7 +1454,7 @@ public final class MainActivity extends Activity {
     FrameLayout repeat =
         iconButton(
             "repeat",
-            "Change repeat mode",
+            "Alterar modo de repetição",
             MUTED,
             Color.TRANSPARENT,
             48,
@@ -1431,7 +1472,7 @@ public final class MainActivity extends Activity {
     LinearLayout tools = row();
     tools.addView(
         button(
-            "Lyrics",
+            "Letra",
             false,
             () -> {
               Track t = current();
@@ -1440,7 +1481,7 @@ public final class MainActivity extends Activity {
         new LinearLayout.LayoutParams(0, dp(48), 1));
     LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(0, dp(48), 1);
     ep.leftMargin = dp(12);
-    tools.addView(button("Sound effects", false, this::effectsDialog), ep);
+    tools.addView(button("Efeitos sonoros", false, this::effectsDialog), ep);
     content.addView(tools);
     playerDialog.setContentView(scroll(content));
     playerDialog.show();
@@ -1464,7 +1505,7 @@ public final class MainActivity extends Activity {
           (i == controller.getCurrentMediaItemIndex() ? "▶  " : "")
               + controller.getMediaItemAt(i).mediaMetadata.title;
     new AlertDialog.Builder(this)
-        .setTitle("Playback queue")
+        .setTitle("Fila de reprodução")
         .setItems(
             titles,
             (d, i) -> {
@@ -1472,19 +1513,19 @@ public final class MainActivity extends Activity {
               controller.prepare();
               controller.play();
             })
-        .setNegativeButton("Close", null)
+        .setNegativeButton("Fechar", null)
         .setNeutralButton(
-            "Remove a track",
+            "Remover uma música",
             (d, w) -> {
               new AlertDialog.Builder(this)
-                  .setTitle("Remove from queue")
+                  .setTitle("Remover da fila")
                   .setItems(
                       titles,
                       (a, i) -> {
                         controller.removeMediaItem(i);
                         updatePlayback();
                       })
-                  .setNegativeButton("Cancel", null)
+                  .setNegativeButton("Cancelar", null)
                   .show();
             })
         .show();
@@ -1492,9 +1533,9 @@ public final class MainActivity extends Activity {
 
   private void importMenu() {
     new AlertDialog.Builder(this)
-        .setTitle("Add music")
+        .setTitle("Adicionar músicas")
         .setItems(
-            new String[] {"Choose audio files", "Import a folder"},
+            new String[] {"Escolher arquivos de áudio", "Importar uma pasta"},
             (d, i) -> {
               if (i == 0) chooseAudio();
               else
@@ -1517,7 +1558,7 @@ public final class MainActivity extends Activity {
   }
 
   private void importUris(List<Uri> uris) {
-    toast("Importing " + uris.size() + " track" + (uris.size() == 1 ? "" : "s") + "…");
+    toast("Importando " + uris.size() + " música" + (uris.size() == 1 ? "" : "s") + "…");
     RiffApplication.IO.execute(
         () -> {
           int count = 0;
@@ -1537,14 +1578,14 @@ public final class MainActivity extends Activity {
                 if (isDestroyed()) return;
                 tab = 0;
                 renderPage();
-                toast("Imported " + done + " track" + (done == 1 ? "" : "s"));
-                if (!message.isEmpty()) error("Some tracks couldn't be imported", message);
+                toast("Total importado: " + done + " música" + (done == 1 ? "" : "s"));
+                if (!message.isEmpty()) error("Algumas músicas não foram importadas", message);
               });
         });
   }
 
   private void importFolder(Uri tree) {
-    toast("Finding audio files…");
+    toast("Procurando arquivos de áudio…");
     RiffApplication.IO.execute(
         () -> {
           try {
@@ -1552,11 +1593,11 @@ public final class MainActivity extends Activity {
             collectAudio(tree, DocumentsContract.getTreeDocumentId(tree), files, 0);
             runOnUiThread(
                 () -> {
-                  if (files.isEmpty()) toast("No audio files found");
+                  if (files.isEmpty()) toast("Nenhum arquivo de áudio encontrado");
                   else importUris(files);
                 });
           } catch (Exception e) {
-            runOnUiThread(() -> error("Couldn't read this folder", DownloadService.friendly(e)));
+            runOnUiThread(() -> error("Não foi possível ler a pasta", DownloadService.friendly(e)));
           }
         });
   }
@@ -1625,7 +1666,7 @@ public final class MainActivity extends Activity {
             .putExtra("track", t.json().toString())
             .putExtra("format", format)
             .putExtra("quality", quality));
-    toast("Download queued. Progress appears in notifications.");
+    toast("Download na fila. Acompanhe o progresso nas notificações.");
   }
 
   private void export(Track t) {
@@ -1660,11 +1701,11 @@ public final class MainActivity extends Activity {
             try (InputStream in = getContentResolver().openInputStream(Uri.parse(t.uri));
                 OutputStream out = getContentResolver().openOutputStream(uri)) {
               if (in == null || out == null)
-                throw new IllegalStateException("Could not open this file");
+                throw new IllegalStateException("Não foi possível abrir o arquivo");
               Io.copy(in, out);
-              runOnUiThread(() -> toast("Audio exported"));
+              runOnUiThread(() -> toast("Áudio exportado"));
             } catch (Exception e) {
-              runOnUiThread(() -> error("Couldn't export", DownloadService.friendly(e)));
+              runOnUiThread(() -> error("Falha ao exportar", DownloadService.friendly(e)));
             }
           });
     } else if (request == 13 && data.getData() != null && lrcTrack != null) {
@@ -1673,12 +1714,12 @@ public final class MainActivity extends Activity {
       RiffApplication.IO.execute(
           () -> {
             try (InputStream in = getContentResolver().openInputStream(uri)) {
-              if (in == null) throw new IllegalStateException("Could not read the lyrics");
+              if (in == null) throw new IllegalStateException("Não foi possível ler a letra");
               String lrc = new String(Io.read(in), StandardCharsets.UTF_8);
               Lyrics.save(this, t, lrc);
               runOnUiThread(() -> showLyrics(t));
             } catch (Exception e) {
-              runOnUiThread(() -> error("Couldn't import lyrics", DownloadService.friendly(e)));
+              runOnUiThread(() -> error("Falha ao importar a letra", DownloadService.friendly(e)));
             }
           });
     }
@@ -1688,26 +1729,26 @@ public final class MainActivity extends Activity {
     LinearLayout content = paddedColumn();
     content.addView(
         text(
-            "Save a selection as a new MP3. Your original stays in your library.",
+            "Salve o trecho como um novo MP3. O original continua na biblioteca.",
             14,
             MUTED,
             false));
     addSpace(content, 18);
-    EditText start = input("Start time in seconds", "0"),
-        end = input("End time in seconds", String.format(Locale.US, "%.1f", t.duration / 1000.0));
+    EditText start = input("Início em segundos", "0"),
+        end = input("Fim em segundos", String.format(Locale.US, "%.1f", t.duration / 1000.0));
     start.setInputType(8194);
     end.setInputType(8194);
-    content.addView(text("Start (seconds)", 12, MUTED, false));
+    content.addView(text("Início (segundos)", 12, MUTED, false));
     content.addView(start);
     addSpace(content, 12);
-    content.addView(text("End (seconds)", 12, MUTED, false));
+    content.addView(text("Fim (segundos)", 12, MUTED, false));
     content.addView(end);
     AlertDialog dialog =
         new AlertDialog.Builder(this)
-            .setTitle("Trim audio")
+            .setTitle("Recortar áudio")
             .setView(content)
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Save selection", null)
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Salvar trecho", null)
             .create();
     dialog.setOnShowListener(
         v ->
@@ -1726,23 +1767,23 @@ public final class MainActivity extends Activity {
                             || (t.duration > 0 && to > t.duration / 1000.0 + .5))
                           throw new IllegalArgumentException();
                       } catch (Exception e) {
-                        end.setError("Choose a valid start and end time");
+                        end.setError("Escolha um início e um fim válidos");
                         return;
                       }
                       dialog.dismiss();
-                      toast("Saving your selection…");
+                      toast("Salvando trecho…");
                       RiffApplication.IO.execute(
                           () -> {
                             try {
                               Track edited = Editor.trim(this, t, from, to);
                               runOnUiThread(
                                   () -> {
-                                    toast("Saved " + edited.title);
+                                    toast("Salvo: " + edited.title);
                                     if (tab == 0) renderPage();
                                   });
                             } catch (Exception e) {
                               runOnUiThread(
-                                  () -> error("Couldn't trim audio", DownloadService.friendly(e)));
+                                  () -> error("Falha ao recortar áudio", DownloadService.friendly(e)));
                             }
                           });
                     }));
@@ -1756,14 +1797,14 @@ public final class MainActivity extends Activity {
     LinearLayout content = paddedColumn();
     content.setBackgroundColor(BG);
     LinearLayout top = row();
-    top.addView(heading("Lyrics", t.title), new LinearLayout.LayoutParams(0, -2, 1));
-    top.addView(iconButton("close", "Close lyrics", TEXT, HIGH, 48, () -> lyricsDialog.dismiss()));
+    top.addView(heading("Letra", t.title), new LinearLayout.LayoutParams(0, -2, 1));
+    top.addView(iconButton("close", "Fechar letra", TEXT, HIGH, 48, () -> lyricsDialog.dismiss()));
     content.addView(top);
     addSpace(content, 18);
     LinearLayout actions = row();
     actions.addView(
         button(
-            "Import LRC",
+            "Importar LRC",
             false,
             () ->
                 startActivityForResult(
@@ -1774,14 +1815,14 @@ public final class MainActivity extends Activity {
         new LinearLayout.LayoutParams(0, dp(48), 1));
     LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(48), 1);
     p.leftMargin = dp(10);
-    actions.addView(button("Edit lyrics", false, () -> editLyrics(t)), p);
+    actions.addView(button("Editar letra", false, () -> editLyrics(t)), p);
     content.addView(actions);
     addSpace(content, 10);
-    content.addView(button("Time lyrics to this track", false, () -> syncLyrics(t)));
+    content.addView(button("Sincronizar a letra com a música", false, () -> syncLyrics(t)));
     addSpace(content, 20);
     lyricsScroll = new ScrollView(this);
     LinearLayout lines = column();
-    TextView loading = text("Finding lyrics…", 16, MUTED, false);
+    TextView loading = text("Procurando letra…", 16, MUTED, false);
     lines.addView(loading);
     lyricsScroll.addView(lines);
     content.addView(lyricsScroll, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -1807,7 +1848,7 @@ public final class MainActivity extends Activity {
                   if (value.isBlank()) {
                     lines.addView(
                         text(
-                            "No lyrics found. Import an LRC file or add your own.",
+                            "Letra não encontrada. Importe um arquivo LRC ou escreva a letra.",
                             17,
                             MUTED,
                             false));
@@ -1835,7 +1876,7 @@ public final class MainActivity extends Activity {
                     lines.removeAllViews();
                     lines.addView(
                         text(
-                            "Lyrics unavailable. You can still import or edit them.\n\n"
+                            "Letra indisponível. Você ainda pode importar ou editar a letra.\n\n"
                                 + DownloadService.friendly(e),
                             15,
                             MUTED,
@@ -1847,7 +1888,7 @@ public final class MainActivity extends Activity {
   }
 
   private void editLyrics(Track t) {
-    EditText field = input("Plain text or [00:00.00] synced lyrics", "");
+    EditText field = input("Texto simples ou letra sincronizada com [00:00.00]", "");
     field.setSingleLine(false);
     field.setMinLines(8);
     field.setGravity(Gravity.TOP);
@@ -1861,17 +1902,17 @@ public final class MainActivity extends Activity {
           }
         });
     new AlertDialog.Builder(this)
-        .setTitle("Your lyrics")
+        .setTitle("Sua letra")
         .setView(dialogContent(field))
-        .setNegativeButton("Cancel", null)
+        .setNegativeButton("Cancelar", null)
         .setPositiveButton(
-            "Save",
+            "Salvar",
             (d, w) -> {
               try {
                 Lyrics.save(this, t, field.getText().toString());
                 showLyrics(t);
               } catch (Exception e) {
-                error("Couldn't save lyrics", DownloadService.friendly(e));
+                error("Falha ao salvar a letra", DownloadService.friendly(e));
               }
             })
         .show();
@@ -1879,26 +1920,26 @@ public final class MainActivity extends Activity {
 
   private void syncLyrics(Track track) {
     if (current() == null || !current().id.equals(track.id)) {
-      toast("Play this track before timing its lyrics");
+      toast("Reproduza a música antes de sincronizar a letra");
       return;
     }
     List<Lyrics.Line> lines = new ArrayList<>(lyricLines);
     if (lines.isEmpty()) {
-      toast("Add or import your lyrics first");
+      toast("Adicione ou importe a letra primeiro");
       return;
     }
     Dialog sync = new Dialog(this);
     LinearLayout content = paddedColumn();
-    content.addView(text("Time your lyrics", 24, TEXT, true));
+    content.addView(text("Sincronizar letra", 24, TEXT, true));
     addSpace(content, 10);
     content.addView(
         text(
-            "Play the song, then tap each line as you hear it. Tap again to adjust its time.",
+            "Reproduza a música e toque em cada verso quando ouvi-lo. Toque novamente para ajustar o tempo.",
             14,
             MUTED,
             false));
     addSpace(content, 14);
-    content.addView(button("Play / pause", false, this::togglePlayback));
+    content.addView(button("Reproduzir / pausar", false, this::togglePlayback));
     addSpace(content, 14);
     long[] times = new long[lines.size()];
     for (int i = 0; i < lines.size(); i++) {
@@ -1915,7 +1956,7 @@ public final class MainActivity extends Activity {
           () -> {
             Track playing = current();
             if (playing == null || !playing.id.equals(track.id)) {
-              toast("Return to the track you're timing");
+              toast("Volte para a música que está sincronizando");
               return;
             }
             times[index] = controller.getCurrentPosition();
@@ -1928,13 +1969,13 @@ public final class MainActivity extends Activity {
     addSpace(content, 16);
     content.addView(
         button(
-            "Save timing",
+            "Salvar sincronização",
             true,
             () -> {
               StringBuilder lrc = new StringBuilder();
               for (int i = 0; i < lines.size(); i++) {
                 if (times[i] < 0) {
-                  toast("Tap each line before saving");
+                  toast("Toque em cada verso antes de salvar");
                   return;
                 }
                 long value = times[i];
@@ -1952,11 +1993,11 @@ public final class MainActivity extends Activity {
                 sync.dismiss();
                 showLyrics(track);
               } catch (Exception e) {
-                error("Couldn't save timing", DownloadService.friendly(e));
+                error("Falha ao salvar a sincronização", DownloadService.friendly(e));
               }
             }));
     addSpace(content, 10);
-    content.addView(button("Cancel", false, sync::dismiss));
+    content.addView(button("Cancelar", false, sync::dismiss));
     sync.setContentView(scroll(content));
     sync.show();
     sync.getWindow().setBackgroundDrawable(shape(SURFACE, 24));
@@ -1965,19 +2006,19 @@ public final class MainActivity extends Activity {
 
   private void effectsDialog() {
     LinearLayout content = paddedColumn();
-    content.addView(text("Make it sound like you", 22, TEXT, true));
+    content.addView(text("Ajustar o som", 22, TEXT, true));
     addSpace(content, 8);
     content.addView(
         text(
-            "Effects apply during playback. Available effects depend on your device.",
+            "Os efeitos são aplicados durante a reprodução. A disponibilidade depende do aparelho.",
             13,
             MUTED,
             false));
     addSpace(content, 20);
-    slider(content, "Speed", "speed", .5f, 2f, settings.getFloat("speed", 1f), 100, false);
-    slider(content, "Pitch", "pitch", .5f, 2f, settings.getFloat("pitch", 1f), 100, false);
+    slider(content, "Velocidade", "speed", .5f, 2f, settings.getFloat("speed", 1f), 100, false);
+    slider(content, "Tom", "pitch", .5f, 2f, settings.getFloat("pitch", 1f), 100, false);
     Switch equalizer = new Switch(this);
-    equalizer.setText("Equalizer");
+    equalizer.setText("Equalizador");
     equalizer.setTextColor(TEXT);
     equalizer.setChecked(settings.getBoolean("eq", false));
     equalizer.setOnCheckedChangeListener(
@@ -1990,16 +2031,16 @@ public final class MainActivity extends Activity {
     for (int i = 0; i < 5; i++)
       slider(
           content, bands[i], "band" + i, -1500, 1500, settings.getInt("band" + i, 0), 3000, true);
-    slider(content, "Bass boost", "bass", 0, 1000, settings.getInt("bass", 0), 1000, true);
-    slider(content, "Echo", "echo", 0, 1000, settings.getInt("echo", 0), 1000, true);
+    slider(content, "Reforço de graves", "bass", 0, 1000, settings.getInt("bass", 0), 1000, true);
+    slider(content, "Eco", "echo", 0, 1000, settings.getInt("echo", 0), 1000, true);
     slider(
-        content, "Distortion", "distortion", 0, 1000, settings.getInt("distortion", 0), 1000, true);
-    TextView reverb = text("Reverb", 15, TEXT, true);
+        content, "Distorção", "distortion", 0, 1000, settings.getInt("distortion", 0), 1000, true);
+    TextView reverb = text("Reverberação", 15, TEXT, true);
     content.addView(reverb);
     addSpace(content, 10);
     chips(
         content,
-        new String[] {"Off", "Room", "Hall"},
+        new String[] {"Desativado", "Sala", "Salão"},
         settings.getInt("reverb", 0) == 0 ? 0 : settings.getInt("reverb", 0) == 1 ? 1 : 2,
         i -> {
           settings.edit().putInt("reverb", i == 0 ? 0 : i == 1 ? 1 : 5).apply();
@@ -2009,7 +2050,7 @@ public final class MainActivity extends Activity {
     Dialog dialog = new Dialog(this);
     content.addView(
         button(
-            "Reset effects",
+            "Redefinir efeitos",
             false,
             () -> {
               SharedPreferences.Editor edit =
@@ -2029,7 +2070,7 @@ public final class MainActivity extends Activity {
               effectsDialog();
             }));
     addSpace(content, 10);
-    content.addView(button("Done", true, dialog::dismiss));
+    content.addView(button("Concluir", true, dialog::dismiss));
     dialog.setContentView(scroll(content));
     dialog.show();
     dialog.getWindow().setBackgroundDrawable(shape(SURFACE, 26));
@@ -2093,78 +2134,50 @@ public final class MainActivity extends Activity {
     page.addView(heading("Do seu jeito", "Configurações"));
     addSpace(page, 26);
     settingsCard(
-        page, "Sound effects", "Speed, pitch, equalizer, bass and reverb", this::effectsDialog);
+        page, "Efeitos sonoros", "Velocidade, tom, equalizador, graves e reverberação", this::effectsDialog);
     addSpace(page, 12);
     LinearLayout lyrics = column();
     lyrics.setPadding(dp(18), dp(12), dp(18), dp(12));
     rounded(lyrics, SURFACE, 22);
     Switch toggle = new Switch(this);
-    toggle.setText("Online lyrics");
+    toggle.setText("Letras on-line");
     toggle.setTextColor(TEXT);
     toggle.setTextSize(16);
     toggle.setChecked(settings.getBoolean("onlineLyrics", true));
     toggle.setOnCheckedChangeListener(
         (v, value) -> settings.edit().putBoolean("onlineLyrics", value).apply());
     lyrics.addView(toggle, size(-1, 48));
-    lyrics.addView(text("Find and cache synced lyrics from LRCLIB.", 12, MUTED, false));
+    lyrics.addView(text("Buscar e salvar letras sincronizadas do LRCLIB.", 12, MUTED, false));
     page.addView(lyrics);
     addSpace(page, 22);
-    page.addView(text("Make it your color", 17, TEXT, true));
-    addSpace(page, 12);
-    LinearLayout swatches = row();
-    int[] colors = {0xff1ed760, 0xffa8dab5, 0xffffb59e, 0xffb5d4ff};
-    for (int color : colors) {
-      FrameLayout swatch = new FrameLayout(this);
-      rounded(swatch, color, 26);
-      if (color == accent)
-        swatch.addView(
-            new Icon(this, "check", 0xff102519),
-            new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
-      swatch.setContentDescription("Accent color " + Integer.toHexString(color));
-      clickable(
-          swatch,
-          color,
-          26,
-          () -> {
-            accent = color;
-            settings.edit().putInt("accent", color).apply();
-            setup();
-            updatePlayback();
-          });
-      LinearLayout.LayoutParams p = size(52, 52);
-      p.rightMargin = dp(14);
-      swatches.addView(swatch, p);
-    }
-    page.addView(swatches);
-    addSpace(page, 24);
     settingsCard(
         page,
-        "Download engine",
-        "Update yt-dlp when online sources change",
+        "Mecanismo de download",
+        "Atualize o yt-dlp quando as fontes de música mudarem",
         () -> {
-          toast("Updating download engine…");
+          toast("Atualizando o mecanismo de download…");
           RiffApplication.IO.execute(
               () -> {
                 try {
                   Online.init(this);
                   YoutubeDL.getInstance().updateYoutubeDL(this, YoutubeDL.UpdateChannel._STABLE);
-                  runOnUiThread(() -> toast("Download engine is up to date"));
+                  runOnUiThread(() -> toast("Mecanismo de download atualizado"));
                 } catch (Exception e) {
                   runOnUiThread(
-                      () -> error("Couldn't update the engine", DownloadService.friendly(e)));
+                      () -> error("Falha ao atualizar o mecanismo", DownloadService.friendly(e)));
                 }
               });
         });
     addSpace(page, 12);
     settingsCard(
         page,
-        "Sleep timer",
-        "Pause your music after a little while",
+        "Temporizador",
+        "Pausar a reprodução após o tempo escolhido",
         () ->
             new AlertDialog.Builder(this)
-                .setTitle("Sleep timer")
+                .setTitle("Temporizador")
                 .setItems(
-                    new String[] {"Off", "15 minutes", "30 minutes", "60 minutes"},
+                    new String[] {"Desativado", "15 minutos", "30 minutos", "60 minutos"},
                     (d, i) -> {
                       settings
                           .edit()
@@ -2176,55 +2189,55 @@ public final class MainActivity extends Activity {
                                       + new int[] {0, 15, 30, 60}[i] * 60000L)
                           .apply();
                       effects();
-                      toast(i == 0 ? "Sleep timer off" : "Sleep timer set");
+                      toast(i == 0 ? "Temporizador desativado" : "Temporizador ativado");
                     })
                 .show());
     addSpace(page, 12);
     settingsCard(
         page,
-        "Storage",
-        library.offline().size() + " offline tracks · private app storage",
+        "Armazenamento",
+        library.offline().size() + " músicas sem internet · armazenamento do aplicativo",
         () ->
             new AlertDialog.Builder(this)
-                .setTitle("Your music stays with you")
+                .setTitle("Onde suas músicas ficam")
                 .setMessage(
-                    "Imported and downloaded audio lives in Riff's private storage. Use a track's"
-                        + " Export audio action to save a copy outside the app. Uninstalling Riff"
-                        + " removes its private library, playlists, and lyrics.")
-                .setPositiveButton("Got it", null)
+                    "Os áudios importados e baixados ficam no armazenamento privado. Use a opção"
+                        + " Exportar áudio para salvar uma cópia fora do aplicativo. Desinstalar o JNA MUSIC"
+                        + " apaga a biblioteca privada, as playlists e as letras.")
+                .setPositiveButton("Entendi", null)
                 .show());
     addSpace(page, 12);
     settingsCard(
         page,
         "Sobre o JNA MUSIC",
-        "1.0.0 Android · based on rootscripts/riff",
+        "1.2 para Android · baseado em rootscripts/riff",
         () ->
             new AlertDialog.Builder(this)
                 .setTitle("JNA MUSIC")
                 .setMessage(
-                    "Made for humans. A native Android port of rootscripts/riff.\n\n"
-                        + "Playback: AndroidX Media3\n"
-                        + "Search/downloads: yt-dlp and FFmpeg via youtubedl-android\n"
-                        + "Lyrics: LRCLIB\n\n"
-                        + "Riff desktop: MIT © rootscripts\n"
-                        + "Android port: GPL-3.0-or-later\n"
+                    "Versão para Android baseada em rootscripts/riff.\n\n"
+                        + "Reprodução: AndroidX Media3\n"
+                        + "Busca e downloads: yt-dlp e FFmpeg via youtubedl-android\n"
+                        + "Letras: LRCLIB\n\n"
+                        + "Riff para computador: MIT © rootscripts\n"
+                        + "Versão Android: GPL-3.0-or-later\n"
                         + "Media3: Apache-2.0\n"
-                        + "youtubedl-android and FFmpeg distribution: GPL-3.0\n\n"
-                        + "Desktop Discord RPC and desktop updating are unavailable on Android.")
+                        + "Distribuição de youtubedl-android e FFmpeg: GPL-3.0\n\n"
+                        + "A integração com o Discord e o atualizador para computador estão disponíveis apenas na versão de desktop.")
                 .setNeutralButton(
-                    "Project",
+                    "Projeto",
                     (d, w) ->
                         startActivity(
                             new Intent(
                                 Intent.ACTION_VIEW,
-                                Uri.parse("https://github.com/rootscripts/riff"))))
-                .setNegativeButton("Licenses", (d, w) -> showLicenses())
-                .setPositiveButton("Done", null)
+                                Uri.parse("https://github.com/jeancssantos1996-svg/JNA-MUSIC"))))
+                .setNegativeButton("Licenças", (d, w) -> showLicenses())
+                .setPositiveButton("Concluir", null)
                 .show());
     downloadStatus = text("", 12, accent, false);
     page.addView(downloadStatus);
     addSpace(page, 30);
-    TextView footer = text("RIFF\nYour music, wherever you go.", 12, MUTED, false);
+    TextView footer = text("JNA MUSIC\nSua música com você.", 12, MUTED, false);
     footer.setGravity(Gravity.CENTER);
     footer.setLineSpacing(dp(6), 1);
     page.addView(footer);
@@ -2257,12 +2270,12 @@ public final class MainActivity extends Activity {
       notice.setTextIsSelectable(true);
       notice.setPadding(dp(20), dp(16), dp(20), dp(16));
       new AlertDialog.Builder(this)
-          .setTitle("Open-source licenses")
+          .setTitle("Licenças de código aberto")
           .setView(scroll(notice))
-          .setPositiveButton("Done", null)
+          .setPositiveButton("Concluir", null)
           .show();
     } catch (Exception e) {
-      error("Licenses unavailable", DownloadService.friendly(e));
+      error("Licenças indisponíveis", DownloadService.friendly(e));
     }
   }
 

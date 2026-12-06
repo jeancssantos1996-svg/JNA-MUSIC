@@ -40,7 +40,7 @@ final class OnlineMediaSource extends BaseMediaSource implements MediaSource.Med
   protected void prepareSourceInternal(TransferListener listener) {
     Handler playback = new Handler(Looper.myLooper());
     int request = ++generation;
-    RiffApplication.IO.execute(
+    RiffApplication.PLAYBACK.execute(
         () -> {
           try {
             Track track = Library.get(context).find(original.mediaId);
@@ -72,7 +72,7 @@ final class OnlineMediaSource extends BaseMediaSource implements MediaSource.Med
             playback.post(
                 () -> {
                   if (request == generation) {
-                    error = new IOException("Could not resolve this audio: " + e.getMessage(), e);
+                    error = new IOException("Falha ao carregar o áudio: " + e.getMessage(), e);
                   }
                 });
           }

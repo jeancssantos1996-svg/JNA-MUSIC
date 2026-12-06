@@ -58,7 +58,7 @@ public final class Library {
           playlists.put(p.id, p);
         }
     } catch (Exception e) {
-      android.util.Log.e("Riff", "Could not read library", e);
+      android.util.Log.e("Riff", "Não foi possível ler a biblioteca", e);
     }
   }
 
@@ -79,13 +79,21 @@ public final class Library {
       file.finishWrite(out);
     } catch (Exception e) {
       if (out != null) file.failWrite(out);
-      throw new IllegalStateException("Could not save your library", e);
+      throw new IllegalStateException("Não foi possível salvar a biblioteca", e);
     }
   }
 
   public synchronized void put(Track track) {
     tracks.put(track.id, track);
     save();
+  }
+
+  public synchronized void rememberQueue(List<Track> queue) {
+    boolean changed = false;
+    for (Track track : queue) {
+      if (tracks.putIfAbsent(track.id, track) == null) changed = true;
+    }
+    if (changed) save();
   }
 
   public synchronized Track find(String id) {

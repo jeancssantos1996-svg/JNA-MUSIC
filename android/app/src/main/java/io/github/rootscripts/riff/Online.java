@@ -48,25 +48,6 @@ public final class Online {
     return tracks;
   }
 
-  public static List<Track> searchAll(Context c, String query, String processId)
-      throws Exception {
-    if (validSource(query)) return search(c, query, false, processId);
-    List<Track> first = new ArrayList<>(), second = new ArrayList<>();
-    Exception failure = null;
-    try { first = search(c, query, false, processId); }
-    catch (Exception e) { failure = e; }
-    try { second = search(c, query, true, processId); }
-    catch (Exception e) { if (failure == null) failure = e; }
-    if (first.isEmpty() && second.isEmpty() && failure != null) throw failure;
-    List<Track> merged = new ArrayList<>();
-    java.util.Set<String> seen = new java.util.HashSet<>();
-    for (int i = 0; i < Math.max(first.size(), second.size()); i++) {
-      if (i < first.size() && seen.add(first.get(i).id)) merged.add(first.get(i));
-      if (i < second.size() && seen.add(second.get(i).id)) merged.add(second.get(i));
-    }
-    return merged;
-  }
-
   public static boolean validSource(String value) {
     try {
       Uri u = Uri.parse(value);
@@ -91,9 +72,9 @@ public final class Online {
     Track t =
         new Track(
             platform + "_" + id,
-            o.optString("track", o.optString("title", "Untitled")),
+            o.optString("track", o.optString("title", "Sem título")),
             o.optString(
-                "artist", o.optString("uploader", o.optString("channel", "Unknown artist"))),
+                "artist", o.optString("uploader", o.optString("channel", "Artista desconhecido"))),
             source);
     t.source = source;
     t.duration = (long) (o.optDouble("duration", 0) * 1000);
@@ -135,7 +116,7 @@ public final class Online {
     s.hls = j.optString("protocol").contains("m3u8") || s.url.contains(".m3u8");
     if (!s.url.startsWith("https://"))
       throw new IllegalStateException(
-          "This source did not return a secure audio stream. Try downloading it instead.");
+          "A fonte não forneceu um áudio seguro. Tente baixar a música.");
     JSONObject h = j.optJSONObject("http_headers");
     if (h != null) {
       java.util.Iterator<String> it = h.keys();
@@ -160,7 +141,7 @@ public final class Online {
     init(c);
     String source = t.source.isEmpty() ? t.uri : t.source;
     if (!validSource(source))
-      throw new IllegalArgumentException("Use a YouTube or SoundCloud link.");
+      throw new IllegalArgumentException("Use um link do YouTube ou do SoundCloud.");
     YoutubeDLRequest r =
         request(source)
             .addOption("-f", "bestaudio/best")
@@ -178,6 +159,6 @@ public final class Online {
                     + ".%(ext)s");
     YoutubeDL.getInstance().execute(r, processId, callback);
     if (!destination.isFile() || destination.length() == 0)
-      throw new IllegalStateException("The audio download was incomplete.");
+      throw new IllegalStateException("O download do áudio ficou incompleto.");
   }
 }
