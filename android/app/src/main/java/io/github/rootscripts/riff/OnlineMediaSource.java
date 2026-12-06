@@ -47,7 +47,6 @@ final class OnlineMediaSource extends BaseMediaSource implements MediaSource.Med
             MediaItem resolved;
             DefaultHttpDataSource.Factory http =
                 new DefaultHttpDataSource.Factory()
-                    .setUserAgent("RiffAndroid/1.0")
                     .setConnectTimeoutMs(20000)
                     .setReadTimeoutMs(30000);
             if (track != null && track.offline()) resolved = track.mediaItem();
@@ -55,6 +54,8 @@ final class OnlineMediaSource extends BaseMediaSource implements MediaSource.Med
               Online.Stream stream =
                   Online.resolve(context, original.localConfiguration.uri.getQueryParameter("url"));
               http.setDefaultRequestProperties(stream.headers);
+              for (java.util.Map.Entry<String, String> h : stream.headers.entrySet())
+                if ("User-Agent".equalsIgnoreCase(h.getKey())) http.setUserAgent(h.getValue());
               MediaItem.Builder builder = original.buildUpon().setUri(Uri.parse(stream.url));
               if (stream.hls) builder.setMimeType(MimeTypes.APPLICATION_M3U8);
               resolved = builder.build();

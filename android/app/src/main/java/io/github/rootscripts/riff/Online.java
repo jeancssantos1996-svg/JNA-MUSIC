@@ -28,16 +28,15 @@ public final class Online {
         .addOption("--no-warnings");
   }
 
-  public static List<Track> search(Context c, String query, boolean soundcloud, String processId)
+  public static List<Track> search(Context c, String query, String processId)
       throws Exception {
+    String title = CatalogLinks.lookup(query);
+    String target = title == null && validSource(query) ? query
+        : new Uri.Builder().scheme("https").authority("music.youtube.com").path("/search")
+            .appendQueryParameter("q", title != null ? title : query).fragment("songs").build().toString();
     init(c);
-    String target =
-        validSource(query) ? query : (soundcloud ? "scsearch15:" : "ytsearch15:") + query;
-    YoutubeDLRequest r =
-        request(target)
-            .addOption("--flat-playlist")
-            .addOption("--dump-single-json")
-            .addOption("--skip-download");
+    YoutubeDLRequest r = request(target).addOption("--flat-playlist")
+        .addOption("--playlist-end", 20).addOption("--dump-single-json").addOption("--skip-download");
     JSONObject result = new JSONObject(YoutubeDL.getInstance().execute(r, processId).getOut());
     List<Track> tracks = new ArrayList<>();
     JSONArray entries = result.optJSONArray("entries");
@@ -56,9 +55,7 @@ public final class Online {
           && host != null
           && (host.equals("youtu.be")
               || host.equals("youtube.com")
-              || host.endsWith(".youtube.com")
-              || host.equals("soundcloud.com")
-              || host.endsWith(".soundcloud.com"));
+              || host.endsWith(".youtube.com"));
     } catch (Exception e) {
       return false;
     }
@@ -67,11 +64,11 @@ public final class Online {
   private static Track parse(JSONObject o) {
     String source = o.optString("webpage_url", o.optString("url"));
     String id = o.optString("id");
-    if (!source.startsWith("https://")) source = "https://www.youtube.com/watch?v=" + id;
-    String platform = source.contains("soundcloud.com") ? "sc" : "yt";
+    if (id.matches("[A-Za-z0-9_-]{11}")) source = "https://music.youtube.com/watch?v=" + id;
+
     Track t =
         new Track(
-            platform + "_" + id,
+            "yt_" + id,
             o.optString("track", o.optString("title", "Sem título")),
             o.optString(
                 "artist", o.optString("uploader", o.optString("channel", "Artista desconhecido"))),
@@ -85,7 +82,7 @@ public final class Online {
       JSONObject thumb = thumbs.optJSONObject(thumbs.length() - 1);
       if (thumb != null) t.artwork = thumb.optString("url");
     }
-    if (t.artwork.isEmpty() && platform.equals("yt"))
+    if (t.artwork.isEmpty())
       t.artwork = "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg";
     return t;
   }
@@ -110,7 +107,17 @@ public final class Online {
             .addOption(
                 "-f",
                 "bestaudio[protocol=https][ext=m4a]/bestaudio[protocol=https]/bestaudio/best");
-    JSONObject j = new JSONObject(YoutubeDL.getInstance().execute(r).getOut());
+    JSONObject j;
+    try {
+      j = new JSONObject(YoutubeDL.getInstance().execute(r).getOut());
+    } catch (com.yausername.youtubedl_android.YoutubeDLException original) {
+      android.content.SharedPreferences settings = c.getSharedPreferences("engine", Context.MODE_PRIVATE);
+      long now = System.currentTimeMillis();
+      if (now - settings.getLong("lastRecovery", 0L) < 86400000L) throw original;
+      settings.edit().putLong("lastRecovery", now).apply();
+      YoutubeDL.getInstance().updateYoutubeDL(c, YoutubeDL.UpdateChannel._STABLE);
+      j = new JSONObject(YoutubeDL.getInstance().execute(r).getOut());
+    }
     Stream s = new Stream();
     s.url = j.optString("url");
     s.hls = j.optString("protocol").contains("m3u8") || s.url.contains(".m3u8");
@@ -141,7 +148,7 @@ public final class Online {
     init(c);
     String source = t.source.isEmpty() ? t.uri : t.source;
     if (!validSource(source))
-      throw new IllegalArgumentException("Use um link do YouTube ou do SoundCloud.");
+      throw new IllegalArgumentException("Use um link do YouTube Music.");
     YoutubeDLRequest r =
         request(source)
             .addOption("-f", "bestaudio/best")

@@ -88,15 +88,13 @@ public final class MainActivity extends Activity {
   private List<Track> results = new ArrayList<>(), visibleTracks = new ArrayList<>();
   private final AtomicInteger searchGeneration = new AtomicInteger();
   private String searchProcess;
-  private int pendingSearches;
   private final android.util.LruCache<String, List<Track>> searchCache = new android.util.LruCache<>(24);
 
   private void cancelSearch() {
     if (searchProcess == null) return;
     String previous = searchProcess;
     searchProcess = null;
-    for (String suffix : new String[] {"-yt", "-sc"})
-      YoutubeDL.getInstance().destroyProcessById(previous + suffix);
+    YoutubeDL.getInstance().destroyProcessById(previous);
   }
   private boolean searching, receiverRegistered, visible;
   private Library.Playlist selectedPlaylist;
@@ -146,7 +144,7 @@ public final class MainActivity extends Activity {
       tab = state.getInt("tab");
       homeFilter = state.getInt("filter");
       query = state.getString("query", "");
-      searchPlatform = state.getInt("platform");
+      searchPlatform = state.getInt("musicPlatform", 0);
     }
     setup();
     SessionToken token = new SessionToken(this, new ComponentName(this, PlaybackService.class));
@@ -164,10 +162,16 @@ public final class MainActivity extends Activity {
 
                   @Override
                   public void onPlayerError(PlaybackException e) {
-                    error(
-                        "Não foi possível reproduzir a música",
-                        "Verifique sua conexão ou baixe a música para ouvir sem internet.\n\n"
-                            + e.getErrorCodeName());
+                    Track track = current();
+                    AlertDialog.Builder dialog = new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("Não foi possível reproduzir a música")
+                        .setMessage(e.getCause() == null ? e.getErrorCodeName() : DownloadService.friendly(e))
+                        .setPositiveButton("Fechar", null);
+                    if (track != null && !track.offline() && Online.validSource(track.source)) {
+                      dialog.setNeutralButton("Abrir no YouTube Music", (v, w) ->
+                          startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(track.source))));
+                    }
+                    dialog.show();
                   }
                 });
             updatePlayback();
@@ -190,7 +194,7 @@ public final class MainActivity extends Activity {
   protected void onSaveInstanceState(Bundle state) {
     state.putInt("tab", tab);
     state.putInt("filter", homeFilter);
-    state.putInt("platform", searchPlatform);
+    state.putInt("musicPlatform", searchPlatform);
     state.putString("query", query);
     super.onSaveInstanceState(state);
   }
@@ -236,6 +240,7 @@ public final class MainActivity extends Activity {
             java.util.regex.Pattern.compile("https://[^\\s]+").matcher(value);
         if (m.find()) {
           query = m.group();
+          searchPlatform = 0;
           tab = 1;
           renderPage();
           runSearch();
@@ -685,7 +690,7 @@ public final class MainActivity extends Activity {
     String info =
         t.artist
             + "  ·  "
-            + (t.offline() ? "Sem internet" : t.id.startsWith("sc_") ? "SoundCloud" : "YouTube");
+            + (t.offline() ? "Sem internet" : t.id.startsWith("yt_") ? "YouTube Music" : "On-line");
     TextView artist = text(info, 12, MUTED, false);
     artist.setSingleLine(true);
     artist.setEllipsize(TextUtils.TruncateAt.END);
@@ -725,7 +730,7 @@ public final class MainActivity extends Activity {
     addSpace(head, 22);
     chips(
         head,
-        new String[] {"Todas", "SoundCloud", "Biblioteca", "YouTube"},
+        new String[] {"YouTube Music", "Biblioteca"},
         searchPlatform,
         i -> {
           searchPlatform = i;
@@ -792,7 +797,7 @@ public final class MainActivity extends Activity {
       empty(
           head,
           "Encontre sua música",
-          "Pesquise pelo nome e toque na música para ouvir sem baixar.");
+          "Busque no YouTube Music ou cole o link de uma faixa do Spotify ou Deezer para encontrar versões no YouTube Music.");
     showTracks(head, results);
   }
 
@@ -807,14 +812,14 @@ public final class MainActivity extends Activity {
   private void runSearch() {
     String value = query.trim();
     if (value.isEmpty()) return;
-    if (value.startsWith("http") && !Online.validSource(value)) {
-      error("Link incompatível", "Cole um link HTTPS do YouTube ou do SoundCloud.");
+    if (value.startsWith("http") && !Online.validSource(value) && CatalogLinks.endpoint(value) == null) {
+      error("Link incompatível", "Cole um link do YouTube Music ou um link completo de faixa do Spotify ou Deezer.");
       return;
     }
     cancelSearch();
     int generation = searchGeneration.incrementAndGet();
     int platform = searchPlatform;
-    if (platform == 2) {
+    if (platform == 1) {
       results = new ArrayList<>();
       for (Track t : library.all())
         if ((t.title + " " + t.artist + " " + t.album)
@@ -838,37 +843,30 @@ public final class MainActivity extends Activity {
     searching = true;
     String process = "search-" + java.util.UUID.randomUUID();
     searchProcess = process;
-    boolean both = platform == 0 && !Online.validSource(value);
-    pendingSearches = both ? 2 : 1;
-    boolean[] failed = {false};
     renderPage();
-    for (boolean sc : both ? new boolean[] {false, true} : new boolean[] {platform == 1}) {
-      RiffApplication.SEARCH.execute(() -> {
-        if (generation != searchGeneration.get()) return;
-        List<Track> found = null;
-        try {
-          found = Online.search(getApplicationContext(), value, sc, process + (sc ? "-sc" : "-yt"));
-        } catch (Exception ignored) {
-          // The other provider may still return results.
-        }
-        List<Track> batch = found;
+    RiffApplication.SEARCH.execute(() -> {
+      if (generation != searchGeneration.get()) return;
+      try {
+        List<Track> found = Online.search(getApplicationContext(), value, process);
         runOnUiThread(() -> {
           if (generation != searchGeneration.get() || isDestroyed()) return;
-          if (batch == null) failed[0] = true;
-          else results.addAll(batch);
-          searching = --pendingSearches > 0;
-          searchMessage = results.size() + " resultados";
-          if (!searching) {
-            searchProcess = null;
-            if (!failed[0] && !results.isEmpty()) searchCache.put(key, new ArrayList<>(results));
-            if (failed[0]) searchMessage = results.isEmpty()
-                ? "Busca indisponível. Confira sua conexão e tente novamente."
-                : searchMessage + " · Uma das fontes está indisponível.";
-          }
+          searching = false;
+          searchProcess = null;
+          results = found;
+          if (!found.isEmpty()) searchCache.put(key, new ArrayList<>(found));
+          searchMessage = found.size() + " resultados no YouTube Music";
           if (tab == 1) renderPage();
         });
-      });
-    }
+      } catch (Exception e) {
+        runOnUiThread(() -> {
+          if (generation != searchGeneration.get() || isDestroyed()) return;
+          searching = false;
+          searchProcess = null;
+          searchMessage = "Falha na busca: " + DownloadService.friendly(e);
+          if (tab == 1) renderPage();
+        });
+      }
+    });
   }
 
   private void renderPlaylists() {
@@ -2210,7 +2208,7 @@ public final class MainActivity extends Activity {
     settingsCard(
         page,
         "Sobre o JNA MUSIC",
-        "1.2 para Android · baseado em rootscripts/riff",
+        "1.3 para Android · baseado em rootscripts/riff",
         () ->
             new AlertDialog.Builder(this)
                 .setTitle("JNA MUSIC")

@@ -167,6 +167,20 @@ public final class PlaybackService extends MediaSessionService {
                   }
 
                   @Override
+                  public ListenableFuture<java.util.List<androidx.media3.common.MediaItem>> onAddMediaItems(
+                      MediaSession session, MediaSession.ControllerInfo controller,
+                      java.util.List<androidx.media3.common.MediaItem> requested) {
+                    java.util.List<androidx.media3.common.MediaItem> playable = new java.util.ArrayList<>();
+                    for (androidx.media3.common.MediaItem item : requested) {
+                      Track track = Library.get(PlaybackService.this).find(item.mediaId);
+                      if (track != null) playable.add(track.mediaItem());
+                      else if (item.localConfiguration != null) playable.add(item);
+                      else return Futures.immediateFailedFuture(new IllegalArgumentException("Música indisponível na biblioteca."));
+                    }
+                    return Futures.immediateFuture(playable);
+                  }
+
+                  @Override
                   public ListenableFuture<SessionResult> onCustomCommand(
                       MediaSession s,
                       MediaSession.ControllerInfo controller,
