@@ -18,6 +18,17 @@ public final class CatalogPlaybackTest {
   @Test public void youtubeSearchAndPlayback() throws Exception { check(false); }
   @Test public void deezerSearchAndPlayback() throws Exception { check(true); }
 
+  @Test public void playlistTrackLyrics() throws Exception {
+    Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+    Track track = new Track("test_lyrics_arde", "Arde Outra Vez", "Thalles Roberto", "");
+    assertFalse("Nenhuma letra encontrada", Lyrics.get(context, track, true).isBlank());
+  }
+
+  @Test public void alternateLyricsProvider() throws Exception {
+    Track track = new Track("test_lyrics_alternative", "Arde Outra Vez", "Thalles Roberto", "");
+    assertFalse("A segunda fonte não retornou letra para esta faixa", Lyrics.alternative(track).isBlank());
+  }
+
   @Test public void deezerBeyondTwenty() throws Exception {
     MusicCatalog.Result first = MusicCatalog.firstPage("Daft Punk", true);
     assertNotNull(first.next);

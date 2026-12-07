@@ -116,6 +116,7 @@ public final class MainActivity extends Activity {
   private List<TextView> lyricViews = new ArrayList<>();
   private ScrollView lyricsScroll;
   private int lastLyric = -1;
+  private String exportPlaylistId;
   private boolean seeking;
   private FrameLayout saveButton;
   private ProgressBar saveProgress;
@@ -150,6 +151,7 @@ public final class MainActivity extends Activity {
     library = Library.get(this);
     settings = getSharedPreferences("settings", MODE_PRIVATE);
     if (state != null) {
+      exportPlaylistId = state.getString("exportPlaylistId");
       tab = state.getInt("tab");
       homeFilter = state.getInt("filter");
       query = state.getString("query", "");
@@ -205,6 +207,7 @@ public final class MainActivity extends Activity {
 
   @Override
   protected void onSaveInstanceState(Bundle state) {
+    state.putString("exportPlaylistId", exportPlaylistId);
     state.putInt("tab", tab);
     state.putInt("filter", homeFilter);
     state.putInt("musicPlatform", searchPlatform);
@@ -978,6 +981,28 @@ public final class MainActivity extends Activity {
       p.leftMargin = dp(10);
       actions.addView(button("Adicionar músicas", false, () -> pickSongs(selected)), p);
       head.addView(actions);
+      List<Track> pending = new ArrayList<>();
+      int offline = 0, queued = 0;
+      for (Track t : tracks) {
+        if (t.offline()) offline++;
+        else if (DownloadService.progress.containsKey(t.id)) queued++;
+        else if (Online.validSource(t.source.isEmpty() ? t.uri : t.source)) pending.add(t);
+      }
+      if (!pending.isEmpty()) {
+        addSpace(head, 10);
+        head.addView(button("Baixar playlist (" + pending.size() + ")", true,
+            () -> chooseDownload(pending)));
+      }
+      if (offline > 0) {
+        addSpace(head, 10);
+        head.addView(button("Salvar na pasta do celular (" + offline + ")", false, () -> {
+          exportPlaylistId = selected.id;
+          startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 14);
+        }));
+      }
+      if (queued > 0) head.addView(text(queued + " na fila de download", 12, MUTED, false));
+      int unavailable = tracks.size() - offline - queued - pending.size();
+      if (unavailable > 0) head.addView(text(unavailable + " sem download disponível", 12, MUTED, false));
       addSpace(head, 20);
       head.addView(text(tracks.size() + " músicas", 13, MUTED, false));
       if (tracks.isEmpty()) empty(head, "Sua playlist", "Adicione músicas para começar sua playlist.");
@@ -1741,7 +1766,9 @@ public final class MainActivity extends Activity {
       requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 20);
   }
 
-  private void download(Track t) {
+  private void download(Track t) { chooseDownload(List.of(t)); }
+
+  private void chooseDownload(List<Track> tracks) {
     String[] formats = {"mp3", "m4a", "flac", "opus", "wav"};
     new AlertDialog.Builder(this)
         .setTitle("Formato do download")
@@ -1749,27 +1776,66 @@ public final class MainActivity extends Activity {
             new String[] {"MP3", "M4A (AAC)", "FLAC", "Opus", "WAV"},
             (d, i) -> {
               String format = formats[i];
-              if (format.equals("flac") || format.equals("wav")) queueDownload(t, format, "0");
+              if (format.equals("flac") || format.equals("wav")) queueDownload(tracks, format, "0");
               else
                 new AlertDialog.Builder(this)
                     .setTitle("Qualidade do áudio")
                     .setItems(
                         new String[] {"Melhor disponível", "128 kbps", "192 kbps", "320 kbps"},
                         (a, j) ->
-                            queueDownload(t, format, new String[] {"0", "128K", "192K", "320K"}[j]))
+                            queueDownload(tracks, format, new String[] {"0", "128K", "192K", "320K"}[j]))
                     .show();
             })
         .show();
   }
 
-  private void queueDownload(Track t, String format, String quality) {
+  private void queueDownload(List<Track> tracks, String format, String quality) {
     notifications();
-    startForegroundService(
+    int count = 0;
+    for (Track t : tracks) {
+      if (preferred(t).offline() || DownloadService.progress.containsKey(t.id)) continue;
+      count++;
+      startForegroundService(
         new Intent(this, DownloadService.class)
             .putExtra("track", t.json().toString())
             .putExtra("format", format)
             .putExtra("quality", quality));
-    toast("Download na fila. Acompanhe o progresso nas notificações.");
+    }
+    toast(count == 0 ? "As músicas já estão salvas ou na fila." : count + " na fila de download.");
+    if (tab == 2) renderPage();
+  }
+
+  private void exportPlaylist(List<Track> tracks, Uri tree) {
+    RiffApplication.IO.execute(() -> {
+      int saved = 0, failed = 0;
+      Uri parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+      for (Track track : tracks) {
+        if (!track.offline()) continue;
+        Uri created = null;
+        try {
+          Uri source = Uri.parse(track.uri);
+          String name = source.getLastPathSegment();
+          String ext = name == null || name.lastIndexOf('.') < 0 ? "" : name.substring(name.lastIndexOf('.') + 1);
+          if (!ext.matches("[A-Za-z0-9]{1,8}")) ext = "";
+          String mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext.toLowerCase(Locale.ROOT));
+          String display = (track.artist + " - " + track.title).replaceAll("[/:*?<>|]", "_");
+          created = DocumentsContract.createDocument(getContentResolver(), parent, mime == null ? "audio/*" : mime,
+              display + (ext.isEmpty() ? "" : "." + ext));
+          if (created == null) throw new java.io.IOException("Falha ao criar arquivo");
+          try (InputStream in = getContentResolver().openInputStream(source);
+               OutputStream out = getContentResolver().openOutputStream(created)) {
+            if (in == null || out == null) throw new java.io.IOException("Falha ao abrir arquivo");
+            Io.copy(in, out);
+          }
+          saved++;
+        } catch (Exception e) {
+          failed++;
+          if (created != null) try { DocumentsContract.deleteDocument(getContentResolver(), created); } catch (Exception ignored) {}
+        }
+      }
+      String message = "Arquivos salvos: " + saved + (failed > 0 ? ". Falhas: " + failed : "");
+      runOnUiThread(() -> toast(message));
+    });
   }
 
   private void export(Track t) {
@@ -1788,7 +1854,15 @@ public final class MainActivity extends Activity {
   protected void onActivityResult(int request, int result, Intent data) {
     super.onActivityResult(request, result, data);
     if (result != RESULT_OK || data == null) return;
-    if (request == 10) {
+    if (request == 14 && data.getData() != null && exportPlaylistId != null) {
+      for (Library.Playlist playlist : library.playlists()) {
+        if (exportPlaylistId.equals(playlist.id)) {
+          exportPlaylist(library.contents(playlist), data.getData());
+          break;
+        }
+      }
+      exportPlaylistId = null;
+    } else if (request == 10) {
       List<Uri> files = new ArrayList<>();
       if (data.getClipData() != null)
         for (int i = 0; i < data.getClipData().getItemCount(); i++)
@@ -1922,6 +1996,10 @@ public final class MainActivity extends Activity {
     content.addView(actions);
     addSpace(content, 10);
     content.addView(button("Sincronizar a letra com a música", false, () -> syncLyrics(t)));
+    if (settings.getBoolean("onlineLyrics", true)) {
+      addSpace(content, 6);
+      content.addView(button("Consultar outra fonte · Lyrics.ovh", false, () -> alternateLyrics(t)));
+    }
     addSpace(content, 20);
     lyricsScroll = new ScrollView(this);
     LinearLayout lines = column();
@@ -1988,6 +2066,28 @@ public final class MainActivity extends Activity {
                 });
           }
         });
+  }
+
+  private void alternateLyrics(Track t) {
+    Dialog original = lyricsDialog;
+    toast("Consultando Lyrics.ovh…");
+    RiffApplication.IO.execute(() -> {
+      try {
+        String found = Lyrics.alternative(t);
+        runOnUiThread(() -> {
+          if (isDestroyed() || !original.isShowing()) return;
+          if (found.isBlank()) { toast("Lyrics.ovh não encontrou esta letra."); return; }
+          new AlertDialog.Builder(this).setTitle("Letra de " + t.title)
+              .setMessage(found).setNegativeButton("Cancelar", null)
+              .setPositiveButton("Usar esta letra", (dialog, which) -> {
+                try { Lyrics.save(this, t, found); showLyrics(t); }
+                catch (Exception e) { error("Falha ao salvar a letra", DownloadService.friendly(e)); }
+              }).show();
+        });
+      } catch (Exception e) {
+        runOnUiThread(() -> { if (original.isShowing()) error("Lyrics.ovh indisponível", DownloadService.friendly(e)); });
+      }
+    });
   }
 
   private void editLyrics(Track t) {
@@ -2373,7 +2473,7 @@ public final class MainActivity extends Activity {
     toggle.setOnCheckedChangeListener(
         (v, value) -> settings.edit().putBoolean("onlineLyrics", value).apply());
     lyrics.addView(toggle, size(-1, 48));
-    lyrics.addView(text("Buscar e salvar letras sincronizadas do LRCLIB.", 12, MUTED, false));
+    lyrics.addView(text("Buscar no LRCLIB e no Lyrics.ovh pelo título e artista.", 12, MUTED, false));
     page.addView(lyrics);
     addSpace(page, 22);
     settingsCard(
@@ -2423,7 +2523,7 @@ public final class MainActivity extends Activity {
     settingsCard(
         page,
         "Sobre o JNA MUSIC",
-        "1.7 para Android · baseado em rootscripts/riff",
+        "1.8 para Android · baseado em rootscripts/riff",
         () ->
             new AlertDialog.Builder(this)
                 .setTitle("JNA MUSIC")
@@ -2431,7 +2531,7 @@ public final class MainActivity extends Activity {
                     "Versão para Android baseada em rootscripts/riff.\n\n"
                         + "Reprodução: AndroidX Media3\n"
                         + "Busca e downloads: yt-dlp e FFmpeg via youtubedl-android\n"
-                        + "Letras: LRCLIB\n\n"
+                        + "Letras: LRCLIB e Lyrics.ovh\n\n"
                         + "Riff para computador: MIT © rootscripts\n"
                         + "Versão Android: GPL-3.0-or-later\n"
                         + "Media3: Apache-2.0\n"

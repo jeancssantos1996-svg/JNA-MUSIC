@@ -4,7 +4,9 @@ import android.content.Context;
 import java.io.File;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.net.URLEncoder;
+import android.net.Uri;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -86,30 +88,61 @@ public final class Lyrics {
     if (cache.isFile())
       return new String(Files.readAllBytes(cache.toPath()), StandardCharsets.UTF_8);
     if (!online) return "";
-    String url =
-        "https://lrclib.net/api/get?track_name="
-            + URLEncoder.encode(t.title, "UTF-8")
-            + "&artist_name="
-            + URLEncoder.encode(t.artist, "UTF-8");
-    if (t.duration > 0) url += "&duration=" + (t.duration / 1000);
-    HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
-    conn.setConnectTimeout(15000);
-    conn.setReadTimeout(15000);
-    conn.setRequestProperty("User-Agent", "Riff Android/1.0 (https://github.com/rootscripts/riff)");
+    String artist = cleanArtist(t.artist);
+    String title = cleanTitle(t.title, artist);
+    Uri.Builder query = Uri.parse("https://lrclib.net/api/get").buildUpon()
+        .appendQueryParameter("track_name", title).appendQueryParameter("artist_name", artist);
+    if (t.duration > 0) query.appendQueryParameter("duration", String.valueOf(t.duration / 1000));
+    if (t.album != null && !t.album.isBlank()) query.appendQueryParameter("album_name", t.album);
+    String text = "";
+    Exception firstFailure = null;
     try {
-      if (conn.getResponseCode() == 404) return "";
-      if (conn.getResponseCode() != 200)
-        throw new IllegalStateException(
-            "O serviço de letras está indisponível. Você pode importar um arquivo LRC.");
-      JSONObject j =
-          new JSONObject(new String(Io.read(conn.getInputStream()), StandardCharsets.UTF_8));
-      String text = j.optString("syncedLyrics");
-      if (text.equals("null") || text.isBlank()) text = j.optString("plainLyrics");
-      if (text.equals("null")) text = "";
-      if (!text.isBlank()) save(c, t, text);
-      return text;
-    } finally {
-      conn.disconnect();
-    }
+      JSONObject lr = read(query.build());
+      text = field(lr, "syncedLyrics");
+      if (text.isBlank()) text = field(lr, "plainLyrics");
+      if (text.isBlank() && lr.optBoolean("instrumental")) return "Instrumental";
+    } catch (Exception e) { firstFailure = e; }
+    if (text.isBlank()) text = alternative(t);
+    if (!text.isBlank()) {
+      if (cache.isFile()) return new String(Files.readAllBytes(cache.toPath()), StandardCharsets.UTF_8);
+      save(c, t, text);
+    } else if (firstFailure != null) throw firstFailure;
+    return text;
+  }
+
+  static String cleanArtist(String artist) {
+    return artist.trim().replaceFirst("(?i)\\s*[-–]\\s*Topic$", "").trim();
+  }
+
+  static String cleanTitle(String title, String artist) {
+    String name = title.trim().replaceFirst("(?i)^" + Pattern.quote(artist) + "\\s+[-–—]\\s+", "");
+    return name.replaceFirst("(?iu)\\s*[\\[(](?:official (?:music )?(?:video|audio)|clipe oficial|vídeo oficial|áudio oficial|letra|lyrics)[\\])]\\s*$", "").trim();
+  }
+
+  static String alternative(Track t) throws Exception {
+    String artist = cleanArtist(t.artist);
+    String title = cleanTitle(t.title, artist);
+    if (artist.isBlank() || title.isBlank()) return "";
+    return field(read(Uri.parse("https://api.lyrics.ovh/v1").buildUpon()
+        .appendPath(artist).appendPath(title).build()), "lyrics");
+  }
+
+  private static String field(JSONObject data, String key) {
+    return data.isNull(key) ? "" : data.optString(key).trim();
+  }
+
+  private static JSONObject read(Uri url) throws Exception {
+    HttpURLConnection conn = (HttpURLConnection)new URL(url.toString()).openConnection();
+    conn.setConnectTimeout(7000);
+    conn.setReadTimeout(10000);
+    conn.setRequestProperty("User-Agent", "JNA-MUSIC/1.8 (https://github.com/jeancssantos1996-svg/JNA-MUSIC)");
+    try {
+      int code = conn.getResponseCode();
+      if (code == 404) return new JSONObject();
+      if (code != 200) throw new IOException("Serviço de letras indisponível (" + code + ").");
+      try (InputStream in = conn.getInputStream()) {
+        return new JSONObject(new String(Io.read(in), StandardCharsets.UTF_8));
+      }
+    } finally { conn.disconnect(); }
   }
 }

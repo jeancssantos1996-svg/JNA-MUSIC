@@ -6,6 +6,13 @@ import java.util.List;
 import org.junit.Test;
 
 public class LyricsTest {
+  @Test public void identifiesTrackFromYoutubeMetadata() {
+    String artist = Lyrics.cleanArtist("Thalles Roberto - Topic");
+    assertEquals("Thalles Roberto", artist);
+    assertEquals("Arde Outra Vez", Lyrics.cleanTitle("Thalles Roberto - Arde Outra Vez (Clipe Oficial)", artist));
+    assertEquals("Arde Outra Vez (Ao Vivo)", Lyrics.cleanTitle("Arde Outra Vez (Ao Vivo)", artist));
+  }
+
   @Test
   public void parsesRepeatedTimestampsAndFractions() {
     List<Lyrics.Line> lines = Lyrics.parse("[ar:Artist]\n[00:03.125][00:01.2]Hello\n[00:05]World");
