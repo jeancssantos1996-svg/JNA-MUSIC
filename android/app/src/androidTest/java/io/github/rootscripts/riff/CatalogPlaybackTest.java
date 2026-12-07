@@ -42,7 +42,7 @@ public final class CatalogPlaybackTest {
     Context c = InstrumentationRegistry.getInstrumentation().getTargetContext();
     Online.init(c);
     Online.Stream stream = new Online.Stream();
-    stream.url = "https://raw.githubusercontent.com/mdn/webaudio-examples/main/audio-buffer/viper.ogg";
+    stream.url = "https://raw.githubusercontent.com/mdn/webaudio-examples/main/audio-param/viper.ogg";
     java.io.File out = java.io.File.createTempFile("probe", ".m4a", c.getCacheDir());
     try {
       Online.saveStream(c, stream, out, "m4a", "0", (pct, eta, line) -> kotlin.Unit.INSTANCE);

@@ -188,6 +188,9 @@ public final class DownloadService extends Service {
   public static String friendly(Exception e) {
     String m = e.getMessage();
     if (m == null || m.isBlank()) return "Tente novamente.";
+    if (m.contains("LOGIN_REQUIRED") || m.contains("Sign in to confirm"))
+      return "O YouTube pediu confirmação de acesso e não liberou esta faixa.";
+    if (m.contains("403")) return "O servidor recusou o acesso ao áudio (403).";
     return m.length() > 350 ? m.substring(m.length() - 350) : m;
   }
 

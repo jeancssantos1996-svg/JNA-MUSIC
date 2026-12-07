@@ -13,6 +13,18 @@ import java.net.URL;
 public final class Artwork {
   public static void keepOffline(android.content.Context context, Track track) {
     if (!track.artwork.startsWith("https://")) return;
+    Bitmap full = cache.get(track.id + "|" + track.artwork + "|full");
+    if (full != null) {
+      java.io.File folder = new java.io.File(context.getFilesDir(), "artwork");
+      folder.mkdirs();
+      java.io.File file = new java.io.File(folder, track.id.replaceAll("[^a-zA-Z0-9_-]", "_") + ".jpg");
+      try (java.io.FileOutputStream out = new java.io.FileOutputStream(file)) {
+        if (full.compress(Bitmap.CompressFormat.JPEG, 94, out)) {
+          track.artwork = Uri.fromFile(file).toString();
+          return;
+        }
+      } catch (java.io.IOException ignored) { }
+    }
     HttpURLConnection connection = null;
     try {
       connection = (HttpURLConnection) new URL(track.artwork).openConnection();
