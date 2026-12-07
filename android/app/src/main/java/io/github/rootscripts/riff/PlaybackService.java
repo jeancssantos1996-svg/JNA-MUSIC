@@ -62,7 +62,7 @@ public final class PlaybackService extends MediaSessionService {
         new DefaultDataSource.Factory(
             this,
             new DefaultHttpDataSource.Factory()
-                .setUserAgent("RiffAndroid/1.0")
+                .setUserAgent(MusicCatalog.USER_AGENT)
                 .setConnectTimeoutMs(20000)
                 .setReadTimeoutMs(30000));
     player =

@@ -154,6 +154,7 @@ public final class Online {
                         .getAbsolutePath()
                         .substring(0, destination.getAbsolutePath().lastIndexOf('.'))
                     + ".%(ext)s");
+    if (source.startsWith("https://upload.wikimedia.org/")) r.addOption("--user-agent", MusicCatalog.USER_AGENT);
     YoutubeDL.getInstance().execute(r, processId, callback);
     if (!destination.isFile() || destination.length() == 0)
       throw new IllegalStateException("O download do áudio ficou incompleto.");

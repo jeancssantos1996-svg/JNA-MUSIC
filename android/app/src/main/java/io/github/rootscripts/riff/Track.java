@@ -11,7 +11,7 @@ public final class Track {
   public long duration;
 
   public boolean directAudio() {
-    return (id.startsWith("ov_") || id.startsWith("wc_")) && source.startsWith("https://");
+    return (id.startsWith("ov_") || id.startsWith("wc_") || id.startsWith("fcc_")) && source.startsWith("https://");
   }
 
   public boolean downloadable() { return directAudio() || Online.validSource(source.isEmpty() ? uri : source); }

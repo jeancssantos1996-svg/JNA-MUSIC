@@ -17,6 +17,7 @@ import org.junit.Test;
 public final class CatalogPlaybackTest {
   @Test public void youtubeSearchAndPlayback() throws Exception { check(0); }
   @Test public void openverseFullTrack() throws Exception { check(2); }
+  @Test public void freeCodeCampFullTrack() throws Exception { check(4); }
   @Test public void commonsFullTrack() throws Exception { check(3); }
 
   @Test public void playlistTrackLyrics() throws Exception {
@@ -97,7 +98,7 @@ public final class CatalogPlaybackTest {
 
   private void check(int platform) throws Exception {
     Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
-    List<Track> tracks = MusicCatalog.firstPage(platform == 0 ? "Daft Punk One More Time" : platform == 2 ? "guitar" : "Beethoven Für Elise", platform).tracks;
+    List<Track> tracks = MusicCatalog.firstPage(platform == 0 ? "Daft Punk One More Time" : platform == 2 ? "guitar" : platform == 3 ? "Beethoven Für Elise" : "Still Learning", platform).tracks;
     assertFalse("No catalog results", tracks.isEmpty());
     Track track = tracks.stream().filter(t -> t.duration >= 30000 && t.duration < 120000).findFirst().orElse(tracks.get(0));
     android.util.Log.i("CatalogProbe", "Selected " + track.title + " " + track.id);
@@ -107,7 +108,7 @@ public final class CatalogPlaybackTest {
     Runnable release = () -> player.get().release();
     try {
       InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
-        ExoPlayer p = new ExoPlayer.Builder(context).build();
+        ExoPlayer p = new ExoPlayer.Builder(context).setMediaSourceFactory(new androidx.media3.exoplayer.source.DefaultMediaSourceFactory(new androidx.media3.datasource.DefaultHttpDataSource.Factory().setUserAgent(MusicCatalog.USER_AGENT))).build();
         player.set(p);
         p.addListener(new Player.Listener() {
           @Override public void onIsPlayingChanged(boolean playing) { if (playing) started.countDown(); }
@@ -138,7 +139,7 @@ public final class CatalogPlaybackTest {
             metadata.setDataSource(out.getAbsolutePath());
             long actual = Long.parseLong(metadata.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION));
             assertTrue("Downloaded audio missing", actual > 1000);
-            long duration = expected.get() > 0 ? expected.get() : track.duration;
+            long duration = track.duration > 0 ? track.duration : expected.get();
             assertTrue("Cannot verify original duration", duration > 0);
             assertTrue("Duration mismatch " + actual + " / " + duration, Math.abs(actual-duration) < Math.max(2000, duration/50));
           } finally { metadata.release(); }

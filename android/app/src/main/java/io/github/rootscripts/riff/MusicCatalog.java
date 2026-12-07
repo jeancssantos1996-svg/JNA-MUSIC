@@ -14,6 +14,7 @@ import org.schabi.newpipe.extractor.stream.*;
 import static org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory.MUSIC_SONGS;
 
 final class MusicCatalog {
+  static final String USER_AGENT = "JNA-MUSIC/1.9 (https://github.com/jeancssantos1996-svg/JNA-MUSIC)";
   private static final Downloader HTTP = new Downloader() {
     @Override public Response execute(Request request) throws IOException {
       HttpURLConnection conn = connect(request.url());
@@ -39,7 +40,7 @@ final class MusicCatalog {
 
   private static HttpURLConnection connect(String url) throws IOException {
     HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
-    conn.setRequestProperty("User-Agent", "JNA-MUSIC/1.9 (https://github.com/jeancssantos1996-svg/JNA-MUSIC)");
+    conn.setRequestProperty("User-Agent", USER_AGENT);
     conn.setConnectTimeout(10000);
     conn.setReadTimeout(15000);
     return conn;
@@ -62,12 +63,13 @@ final class MusicCatalog {
     Result(List<Track> tracks, NextPage next) { this.tracks = tracks; this.next = next; }
   }
 
-  static final String[] NAMES = {"YouTube Music", "Biblioteca", "Openverse", "Commons"};
+  static final String[] NAMES = {"YouTube Music", "Biblioteca", "Openverse", "Commons", "freeCodeCamp"};
 
   static Result firstPage(String query, int platform) throws Exception {
     String title = CatalogLinks.lookup(query);
     String term = title == null ? query : title;
     List<Track> tracks = new ArrayList<>();
+    if (platform == 4) return freeCodeCamp(term);
     if (platform == 2) return openverse(term, 1);
     if (platform == 3) return commons(term, null);
     if (Online.validSource(term)) {
@@ -90,9 +92,36 @@ final class MusicCatalog {
     return new Result(tracks, null);
   }
 
+  private static Result freeCodeCamp(String term) {
+    String[][] songs = {
+      {"Scratching The Surface", "scratching-the-surface", "265"},
+      {"Can't Stay Down", "can't-stay-down", "255"},
+      {"Still Learning", "still-learning", "231"},
+      {"Cruising for a Musing", "cruising-for-a-musing", "214"},
+      {"Never Not Favored", "never-not-favored", "215"},
+      {"From the Ground Up", "from-the-ground-up", "192"},
+      {"Walking on Air", "walking-on-air", "205"},
+      {"Can't Stop Me. Can't Even Slow Me Down.", "cant-stop-me-cant-even-slow-me-down", "232"},
+      {"The Surest Way Out is Through", "the-surest-way-out-is-through", "190"},
+      {"Chasing That Feeling", "chasing-that-feeling", "163"},
+    };
+    List<Track> tracks = new ArrayList<>();
+    String query = term.toLowerCase(Locale.ROOT).trim();
+    for (String[] song : songs) {
+      if (!(song[0] + " Quincy Larson freeCodeCamp").toLowerCase(Locale.ROOT).contains(query)) continue;
+      String url = "https://cdn.freecodecamp.org/curriculum/js-music-player/" + song[1] + ".mp3";
+      Track track = new Track("fcc_" + song[1], song[0], "Quincy Larson", url);
+      track.source = url;
+      track.duration = Long.parseLong(song[2]) * 1000;
+      track.page = "https://github.com/freeCodeCamp/freeCodeCamp/blob/main/curriculum/challenges/english/blocks/workshop-music-player/67473042e8751eac62fafc82.md";
+      tracks.add(track);
+    }
+    return new Result(tracks, null);
+  }
+
   private static Result openverse(String query, int page) throws Exception {
     Uri url = Uri.parse("https://api.openverse.org/v1/audio/").buildUpon()
-        .appendQueryParameter("q", query).appendQueryParameter("category", "music")
+        .appendQueryParameter("q", query).appendQueryParameter("category", "music").appendQueryParameter("excluded_source", "freesound")
         .appendQueryParameter("page_size", "20").appendQueryParameter("page", String.valueOf(page)).build();
     JSONObject data = json(url.toString());
     JSONArray hits = data.getJSONArray("results");
@@ -100,7 +129,7 @@ final class MusicCatalog {
     for (int i = 0; i < hits.length(); i++) {
       JSONObject hit = hits.getJSONObject(i);
       String media = hit.optString("url");
-      if (!media.startsWith("https://")) continue;
+      if (!media.startsWith("https://") || media.contains("/previews/") || media.contains("/preview/")) continue;
       Track track = new Track("ov_" + hit.getString("id"), hit.getString("title"), hit.optString("creator", "Artista desconhecido"), media);
       track.source = media;
       track.duration = hit.optLong("duration");

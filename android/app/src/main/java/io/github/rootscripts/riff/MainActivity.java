@@ -484,17 +484,23 @@ public final class MainActivity extends Activity {
   private void chips(
       LinearLayout parent, String[] labels, int selected, java.util.function.IntConsumer action) {
     LinearLayout r = row();
+    boolean scroll = labels.length > 4;
     for (int i = 0; i < labels.length; i++) {
       int value = i;
       TextView chip = text(labels[i], 12, i == selected ? TEXT : MUTED, true);
       chip.setGravity(Gravity.CENTER);
-      chip.setPadding(dp(2), dp(8), dp(2), dp(8));
+      chip.setPadding(dp(scroll ? 12 : 2), dp(8), dp(scroll ? 12 : 2), dp(8));
       clickable(chip, i == selected ? HIGH : SURFACE, 20, () -> action.accept(value));
-      LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(42), 1);
+      LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(scroll ? -2 : 0, dp(42), scroll ? 0 : 1);
       if (i > 0) p.leftMargin = dp(8);
       r.addView(chip, p);
     }
-    parent.addView(r, size(-1, 42));
+    if (scroll) {
+      android.widget.HorizontalScrollView bar = new android.widget.HorizontalScrollView(this);
+      bar.addView(r);
+      parent.addView(bar, size(-1, 46));
+      bar.post(() -> bar.scrollTo(Math.max(0, r.getChildAt(selected).getRight() - bar.getWidth()), 0));
+    } else parent.addView(r, size(-1, 42));
   }
 
   private void renderHome() {
@@ -750,7 +756,7 @@ public final class MainActivity extends Activity {
     String info =
         t.artist
             + "  ·  "
-            + (t.offline() ? "Sem internet" : t.id.startsWith("ov_") ? "Openverse" : t.id.startsWith("wc_") ? "Commons" : t.id.startsWith("dz_") ? "Fonte indisponível" : t.id.startsWith("yt_") ? "YouTube Music" : "On-line");
+            + (t.offline() ? "Sem internet" : t.id.startsWith("ov_") ? "Openverse" : t.id.startsWith("fcc_") ? "freeCodeCamp" : t.id.startsWith("wc_") ? "Commons" : t.id.startsWith("dz_") ? "Fonte indisponível" : t.id.startsWith("yt_") ? "YouTube Music" : "On-line");
     TextView artist = text(info, 12, MUTED, false);
     artist.setSingleLine(true);
     artist.setEllipsize(TextUtils.TruncateAt.END);
