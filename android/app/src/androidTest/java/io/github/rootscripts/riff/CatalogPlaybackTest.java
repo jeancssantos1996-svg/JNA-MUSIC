@@ -41,14 +41,15 @@ public final class CatalogPlaybackTest {
   @Test public void downloadAndConvertOpenSample() throws Exception {
     Context c = InstrumentationRegistry.getInstrumentation().getTargetContext();
     Online.init(c);
-    Online.Stream stream = new Online.Stream();
-    stream.url = "https://raw.githubusercontent.com/mdn/webaudio-examples/main/audio-param/viper.ogg";
-    java.io.File out = java.io.File.createTempFile("probe", ".m4a", c.getCacheDir());
+    String source = "https://raw.githubusercontent.com/mdn/webaudio-examples/main/audio-param/viper.ogg";
+    java.io.File out = java.io.File.createTempFile("probe", ".mp3", c.getCacheDir());
+    assertTrue(out.delete());
     try {
-      Online.saveStream(c, stream, out, "m4a", "0", (pct, eta, line) -> kotlin.Unit.INSTANCE);
+      Online.extractAudio(source, out, "mp3", "192K", "probe-selection", (pct, eta, line) -> kotlin.Unit.INSTANCE);
       android.media.MediaMetadataRetriever reader = new android.media.MediaMetadataRetriever();
       try {
         reader.setDataSource(out.getPath());
+        assertEquals("audio/mpeg", reader.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_MIMETYPE));
         assertTrue(Long.parseLong(reader.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)) > 500);
       } finally { reader.release(); }
     } finally { out.delete(); }

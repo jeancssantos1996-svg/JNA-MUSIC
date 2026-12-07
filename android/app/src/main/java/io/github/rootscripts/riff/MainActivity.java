@@ -1473,7 +1473,7 @@ public final class MainActivity extends Activity {
     saveButton = iconButton("download", "Baixar música", TEXT, HIGH, 48, () -> {
       Track selected = current();
       if (selected != null && !selected.offline() && !DownloadService.progress.containsKey(selected.id))
-        queueDownload(selected, "m4a", "0");
+        download(selected);
     });
     info.addView(saveButton);
     LinearLayout.LayoutParams heartSpace = size(48, 48);
@@ -2313,7 +2313,7 @@ public final class MainActivity extends Activity {
     settingsCard(
         page,
         "Sobre o JNA MUSIC",
-        "1.5 para Android · baseado em rootscripts/riff",
+        "1.5.1 para Android · baseado em rootscripts/riff",
         () ->
             new AlertDialog.Builder(this)
                 .setTitle("JNA MUSIC")
