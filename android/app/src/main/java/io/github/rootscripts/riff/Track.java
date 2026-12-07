@@ -7,7 +7,14 @@ import org.json.JSONObject;
 
 public final class Track {
   public String id, title, artist, album, uri, source, artwork;
+  public String page = "", license = "";
   public long duration;
+
+  public boolean directAudio() {
+    return (id.startsWith("ov_") || id.startsWith("wc_")) && source.startsWith("https://");
+  }
+
+  public boolean downloadable() { return directAudio() || Online.validSource(source.isEmpty() ? uri : source); }
 
   public Track(String id, String title, String artist, String uri) {
     this.id = id;
@@ -25,7 +32,7 @@ public final class Track {
 
   public MediaItem mediaItem() {
     Uri playable =
-        offline()
+        offline() || directAudio()
             ? Uri.parse(uri)
             : new Uri.Builder()
                 .scheme("riff")
@@ -47,7 +54,7 @@ public final class Track {
     try {
       j.put("id", id)
           .put("title", title)
-          .put("artist", artist)
+          .put("artist", artist).put("page", page).put("license", license)
           .put("album", album)
           .put("uri", uri)
           .put("source", source)
@@ -66,6 +73,8 @@ public final class Track {
             j.optString("title", "Sem título"),
             j.optString("artist", "Artista desconhecido"),
             j.optString("uri"));
+    t.page = j.optString("page");
+    t.license = j.optString("license");
     t.album = j.optString("album");
     t.source = j.optString("source");
     t.artwork = j.optString("artwork");

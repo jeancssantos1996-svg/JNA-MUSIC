@@ -39,6 +39,7 @@ final class MusicCatalog {
 
   private static HttpURLConnection connect(String url) throws IOException {
     HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+    conn.setRequestProperty("User-Agent", "JNA-MUSIC/1.9 (https://github.com/jeancssantos1996-svg/JNA-MUSIC)");
     conn.setConnectTimeout(10000);
     conn.setReadTimeout(15000);
     return conn;
@@ -48,7 +49,7 @@ final class MusicCatalog {
     HttpURLConnection conn = connect(url);
     try (InputStream input = conn.getInputStream()) {
       JSONObject obj = new JSONObject(new String(Io.read(input), StandardCharsets.UTF_8));
-      if (obj.has("error")) throw new IOException("Deezer indisponível: " + obj.getJSONObject("error").optString("message"));
+      if (obj.has("error")) throw new IOException("Catálogo indisponível: " + obj.getJSONObject("error").optString("message"));
       return obj;
     } finally { conn.disconnect(); }
   }
@@ -61,20 +62,15 @@ final class MusicCatalog {
     Result(List<Track> tracks, NextPage next) { this.tracks = tracks; this.next = next; }
   }
 
-  static List<Track> search(String query, boolean deezer) throws Exception {
-    return firstPage(query, deezer).tracks;
-  }
+  static final String[] NAMES = {"YouTube Music", "Biblioteca", "Openverse", "Commons"};
 
-  static Result firstPage(String query, boolean deezer) throws Exception {
-    String endpoint = CatalogLinks.endpoint(query);
-    if (deezer && endpoint != null && endpoint.startsWith("https://api.deezer.com/track/"))
-      return new Result(List.of(deezerTrack(json(endpoint))), null);
+  static Result firstPage(String query, int platform) throws Exception {
     String title = CatalogLinks.lookup(query);
     String term = title == null ? query : title;
     List<Track> tracks = new ArrayList<>();
-    if (deezer) {
-      return deezerPage("https://api.deezer.com/search/track?limit=20&q=" + Uri.encode(term));
-    } else if (Online.validSource(term)) {
+    if (platform == 2) return openverse(term, 1);
+    if (platform == 3) return commons(term, null);
+    if (Online.validSource(term)) {
       String id = ServiceList.YouTube.getStreamLHFactory().getId(term);
       String url = "https://music.youtube.com/watch?v=" + id;
       JSONObject info = json("https://www.youtube.com/oembed?format=json&url=" + Uri.encode(url.replace("music.youtube", "www.youtube")));
@@ -94,15 +90,69 @@ final class MusicCatalog {
     return new Result(tracks, null);
   }
 
-  private static Result deezerPage(String url) throws Exception {
-    JSONObject response = json(url);
-    JSONArray hits = response.getJSONArray("data");
+  private static Result openverse(String query, int page) throws Exception {
+    Uri url = Uri.parse("https://api.openverse.org/v1/audio/").buildUpon()
+        .appendQueryParameter("q", query).appendQueryParameter("category", "music")
+        .appendQueryParameter("page_size", "20").appendQueryParameter("page", String.valueOf(page)).build();
+    JSONObject data = json(url.toString());
+    JSONArray hits = data.getJSONArray("results");
     List<Track> tracks = new ArrayList<>();
-    for (int i = 0; i < hits.length(); i++) tracks.add(deezerTrack(hits.getJSONObject(i)));
-    String next = response.optString("next");
-    Uri uri = Uri.parse(next);
-    boolean more = "https".equals(uri.getScheme()) && "api.deezer.com".equals(uri.getHost()) && !url.equals(next);
-    return new Result(tracks, more ? () -> deezerPage(next) : null);
+    for (int i = 0; i < hits.length(); i++) {
+      JSONObject hit = hits.getJSONObject(i);
+      String media = hit.optString("url");
+      if (!media.startsWith("https://")) continue;
+      Track track = new Track("ov_" + hit.getString("id"), hit.getString("title"), hit.optString("creator", "Artista desconhecido"), media);
+      track.source = media;
+      track.duration = hit.optLong("duration");
+      track.artwork = hit.optString("thumbnail");
+      track.page = hit.optString("foreign_landing_url");
+      track.license = hit.optString("license").toUpperCase(Locale.ROOT) + " " + hit.optString("license_version");
+      tracks.add(track);
+    }
+    return new Result(tracks, page < data.optInt("page_count") ? () -> openverse(query, page + 1) : null);
+  }
+
+  private static Result commons(String term, JSONObject continuation) throws Exception {
+    Uri.Builder api = Uri.parse("https://commons.wikimedia.org/w/api.php").buildUpon()
+        .appendQueryParameter("action", "query").appendQueryParameter("format", "json")
+        .appendQueryParameter("formatversion", "2").appendQueryParameter("generator", "search")
+        .appendQueryParameter("gsrsearch", term + " filetype:audio").appendQueryParameter("gsrnamespace", "6")
+        .appendQueryParameter("gsrlimit", "20").appendQueryParameter("prop", "imageinfo")
+        .appendQueryParameter("iiprop", "url|mime|extmetadata")
+        .appendQueryParameter("iiextmetadatafilter", "Artist|LicenseShortName");
+    if (continuation != null) {
+      Iterator<String> keys = continuation.keys();
+      while (keys.hasNext()) { String k = keys.next(); api.appendQueryParameter(k, continuation.getString(k)); }
+    }
+    JSONObject data = json(api.build().toString());
+    JSONObject found = data.optJSONObject("query");
+    JSONArray pages = found == null ? null : found.optJSONArray("pages");
+    List<Track> tracks = new ArrayList<>();
+    for (int i = 0; pages != null && i < pages.length(); i++) {
+      JSONObject hit = pages.getJSONObject(i);
+      JSONArray infos = hit.optJSONArray("imageinfo");
+      if (infos == null || infos.length() == 0) continue;
+      JSONObject file = infos.getJSONObject(0);
+      String mime = file.optString("mime");
+      if (!(mime.startsWith("audio/") || mime.equals("application/ogg")) || mime.contains("midi")) continue;
+      String media = file.optString("url");
+      if (!media.startsWith("https://upload.wikimedia.org/")) continue;
+      JSONObject meta = file.optJSONObject("extmetadata");
+      String artist = metadata(meta, "Artist");
+      String title = hit.getString("title").replaceFirst("^File:", "").replaceFirst("[.][A-Za-z0-9]{2,5}$", "");
+      Track track = new Track("wc_" + hit.getLong("pageid"), title, artist.isBlank() ? "Wikimedia Commons" : artist, media);
+      track.source = media;
+      track.page = file.optString("descriptionurl");
+      track.license = metadata(meta, "LicenseShortName");
+      tracks.add(track);
+    }
+    JSONObject next = data.optJSONObject("continue");
+    return new Result(tracks, next == null ? null : () -> commons(term, next));
+  }
+
+  private static String metadata(JSONObject meta, String key) {
+    JSONObject field = meta == null ? null : meta.optJSONObject(key);
+    return field == null ? "" : android.text.Html.fromHtml(field.optString("value"), android.text.Html.FROM_HTML_MODE_LEGACY).toString().trim();
   }
 
   private static Result youtubeFirst(String term, List<String> filters) throws Exception {
@@ -128,19 +178,6 @@ final class MusicCatalog {
     return new Result(tracks, Page.isValid(token) ? () -> youtubePage(extractor, extractor.getPage(token)) : null);
   }
 
-  private static Track deezerTrack(JSONObject hit) throws Exception {
-    String id = hit.getString("id");
-    String page = "https://www.deezer.com/track/" + id;
-    Track track = new Track("dz_" + id, hit.getString("title"), hit.getJSONObject("artist").getString("name"), page);
-    track.source = page;
-    JSONObject album = hit.optJSONObject("album");
-    if (album != null) {
-      track.album = album.optString("title");
-      track.artwork = album.optString("cover_xl", album.optString("cover_big", album.optString("cover_medium")));
-    }
-    return track;
-  }
-
   private static final android.util.LruCache<String, Online.Stream> recent = new android.util.LruCache<>(12);
 
   static Online.Stream stream(String source) throws Exception {
@@ -155,12 +192,7 @@ final class MusicCatalog {
 
   private static Online.Stream resolveStream(String source) throws Exception {
     Online.Stream result = new Online.Stream();
-    String api = CatalogLinks.endpoint(source);
-    if (api != null && api.startsWith("https://api.deezer.com/track/")) {
-      result.url = json(api).optString("preview");
-      if (!result.url.startsWith("https://")) throw new IOException("Esta faixa não tem prévia disponível no Deezer.");
-      return result;
-    }
+    if (!Online.validSource(source)) throw new IOException("Esta fonte não está mais disponível.");
     String id = ServiceList.YouTube.getStreamLHFactory().getId(source);
     StreamExtractor extractor = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=" + id);
     extractor.fetchPage();

@@ -93,6 +93,11 @@ public final class Online {
       String processId,
       kotlin.jvm.functions.Function3<Float, Long, String, kotlin.Unit> callback)
       throws Exception {
+    if (t.directAudio()) {
+      init(c);
+      extractAudio(t.source, destination, format, quality, processId, callback);
+      return;
+    }
     String engine = c.getSharedPreferences("settings", Context.MODE_PRIVATE).getString("downloadEngine", "yt-dlp");
     downloadWith(c, engine, t.source.isEmpty() ? t.uri : t.source, destination, format, quality, processId, callback);
   }

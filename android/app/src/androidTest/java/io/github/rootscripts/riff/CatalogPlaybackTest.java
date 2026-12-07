@@ -15,8 +15,9 @@ import org.junit.Test;
 
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 public final class CatalogPlaybackTest {
-  @Test public void youtubeSearchAndPlayback() throws Exception { check(false); }
-  @Test public void deezerSearchAndPlayback() throws Exception { check(true); }
+  @Test public void youtubeSearchAndPlayback() throws Exception { check(0); }
+  @Test public void openverseFullTrack() throws Exception { check(2); }
+  @Test public void commonsFullTrack() throws Exception { check(3); }
 
   @Test public void playlistTrackLyrics() throws Exception {
     Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
@@ -29,17 +30,8 @@ public final class CatalogPlaybackTest {
     assertFalse("A segunda fonte não retornou letra para esta faixa", Lyrics.alternative(track).isBlank());
   }
 
-  @Test public void deezerBeyondTwenty() throws Exception {
-    MusicCatalog.Result first = MusicCatalog.firstPage("Daft Punk", true);
-    assertNotNull(first.next);
-    java.util.Set<String> ids = new java.util.HashSet<>();
-    for (Track track : first.tracks) ids.add(track.id);
-    for (Track track : first.next.load().tracks) ids.add(track.id);
-    assertTrue(ids.size() > 20);
-  }
-
   @Test public void youtubeBeyondTwenty() throws Exception {
-    MusicCatalog.Result current = MusicCatalog.firstPage("Tz da Coronel", false);
+    MusicCatalog.Result current = MusicCatalog.firstPage("Tz da Coronel", 0);
     java.util.Set<String> ids = new java.util.HashSet<>();
     for (int i = 0; i < 4; i++) {
       for (Track track : current.tracks) ids.add(track.id);
@@ -68,7 +60,7 @@ public final class CatalogPlaybackTest {
 
   @Test public void downloadUserTrack() throws Exception {
     Context c = InstrumentationRegistry.getInstrumentation().getTargetContext();
-    List<Track> hits = MusicCatalog.search("Não Temos Medo Tz da Coronel", false);
+    List<Track> hits = MusicCatalog.firstPage("Não Temos Medo Tz da Coronel", 0).tracks;
     assertFalse(hits.isEmpty());
     java.io.File dir = new java.io.File(c.getCacheDir(), "probe");
     dir.mkdirs();
@@ -81,7 +73,7 @@ public final class CatalogPlaybackTest {
 
   @Test public void youtubeOfficialPlayer() throws Exception {
     Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
-    java.util.List<Track> tracks = MusicCatalog.search("Daft Punk One More Time", false);
+    java.util.List<Track> tracks = MusicCatalog.firstPage("Daft Punk One More Time", 0).tracks;
     assertFalse("No YouTube results for embedded playback", tracks.isEmpty());
     android.content.Intent intent = new android.content.Intent(context, YoutubePlayback.class)
         .setFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("id", tracks.get(0).id.substring(3));
@@ -103,11 +95,11 @@ public final class CatalogPlaybackTest {
     } finally { instrumentation.runOnMainSync(activity::finish); }
   }
 
-  private void check(boolean deezer) throws Exception {
+  private void check(int platform) throws Exception {
     Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
-    List<Track> tracks = MusicCatalog.search("Daft Punk One More Time", deezer);
+    List<Track> tracks = MusicCatalog.firstPage(platform == 0 ? "Daft Punk One More Time" : platform == 2 ? "guitar" : "Beethoven Für Elise", platform).tracks;
     assertFalse("No catalog results", tracks.isEmpty());
-    Track track = tracks.get(0);
+    Track track = tracks.stream().filter(t -> t.duration >= 30000 && t.duration < 120000).findFirst().orElse(tracks.get(0));
     android.util.Log.i("CatalogProbe", "Selected " + track.title + " " + track.id);
     AtomicReference<ExoPlayer> player = new AtomicReference<>();
     AtomicReference<PlaybackException> failure = new AtomicReference<>();
@@ -121,7 +113,8 @@ public final class CatalogPlaybackTest {
           @Override public void onIsPlayingChanged(boolean playing) { if (playing) started.countDown(); }
           @Override public void onPlayerError(PlaybackException e) { failure.set(e); started.countDown(); }
         });
-        p.setMediaSource(new OnlineMediaSource(context, track.mediaItem()));
+        if (track.directAudio()) p.setMediaItem(track.mediaItem());
+        else p.setMediaSource(new OnlineMediaSource(context, track.mediaItem()));
         p.prepare();
         p.play();
       });
@@ -130,6 +123,27 @@ public final class CatalogPlaybackTest {
       SystemClock.sleep(1800);
       InstrumentationRegistry.getInstrumentation().runOnMainSync(() ->
           assertTrue("Playback position did not advance", player.get().getCurrentPosition() > 500));
+      if (platform != 0) {
+        java.util.concurrent.atomic.AtomicLong expected = new java.util.concurrent.atomic.AtomicLong();
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+          expected.set(player.get().getDuration());
+          player.get().pause();
+        });
+        java.io.File out = java.io.File.createTempFile("full-track-", ".mp3", context.getCacheDir());
+        assertTrue(out.delete());
+        try {
+          Online.download(context, track, out, "mp3", "128K", "full-" + platform, (v,eta,line) -> kotlin.Unit.INSTANCE);
+          android.media.MediaMetadataRetriever metadata = new android.media.MediaMetadataRetriever();
+          try {
+            metadata.setDataSource(out.getAbsolutePath());
+            long actual = Long.parseLong(metadata.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION));
+            assertTrue("Downloaded audio missing", actual > 1000);
+            long duration = expected.get() > 0 ? expected.get() : track.duration;
+            assertTrue("Cannot verify original duration", duration > 0);
+            assertTrue("Duration mismatch " + actual + " / " + duration, Math.abs(actual-duration) < Math.max(2000, duration/50));
+          } finally { metadata.release(); }
+        } finally { out.delete(); }
+      }
     } finally {
       if (player.get() != null) InstrumentationRegistry.getInstrumentation().runOnMainSync(release);
     }
