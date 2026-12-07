@@ -69,6 +69,38 @@ public class AppIntegrationTest {
     return track;
   }
 
+  @Test public void trackRowsShowDownloadState() throws Exception {
+    android.app.Instrumentation inst = InstrumentationRegistry.getInstrumentation();
+    MainActivity activity = (MainActivity) inst.startActivitySync(new Intent(context, MainActivity.class)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    Track remote = new Track("ui_progress", "Faixa", "Artista", "https://example.org/music.mp3");
+    File local = File.createTempFile("download-ui", ".mp3", context.getCacheDir());
+    try {
+      main(() -> {
+        DownloadService.progress.put(remote.id, 42);
+        android.view.ViewGroup row = (android.view.ViewGroup) activity.trackRow(remote, List.of(remote), 0);
+        java.util.ArrayList<android.view.View> matches = new java.util.ArrayList<>();
+        row.findViewsWithText(matches, "42%", android.view.View.FIND_VIEWS_WITH_TEXT);
+        assertEquals(1, matches.size());
+        assertEquals(android.view.View.VISIBLE, matches.get(0).getVisibility());
+        android.view.ViewGroup labels = (android.view.ViewGroup) row.getChildAt(1);
+        android.widget.ProgressBar bar = (android.widget.ProgressBar) labels.getChildAt(labels.getChildCount()-1);
+        assertEquals(42, bar.getProgress());
+        DownloadService.progress.remove(remote.id);
+        remote.uri = Uri.fromFile(local).toString();
+        android.view.ViewGroup saved = (android.view.ViewGroup) activity.trackRow(remote, List.of(remote), 0);
+        matches.clear();
+        saved.findViewsWithText(matches, "Disponível sem internet", android.view.View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+        assertEquals(1, matches.size());
+        assertEquals(android.view.View.VISIBLE, matches.get(0).getVisibility());
+      });
+    } finally {
+      DownloadService.progress.remove(remote.id);
+      main(activity::finish);
+      local.delete();
+    }
+  }
+
   @Test public void downloadSourceSelectionIsSaved() throws Exception {
     android.app.Instrumentation inst = InstrumentationRegistry.getInstrumentation();
     android.content.SharedPreferences prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE);

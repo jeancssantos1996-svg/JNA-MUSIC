@@ -120,6 +120,60 @@ public final class MainActivity extends Activity {
   private boolean seeking;
   private FrameLayout saveButton;
   private ProgressBar saveProgress;
+  private ListView trackList;
+
+  private void refreshTransfers() {
+    if (trackList == null) return;
+    for (int i = 0; i < trackList.getChildCount(); i++) {
+      Object tag = trackList.getChildAt(i).getTag();
+      if (tag instanceof TransferRow) ((TransferRow) tag).refresh();
+    }
+  }
+
+  private final class TransferRow {
+    final Track track;
+    final View check;
+    final TextView caption;
+    final ProgressBar bar;
+    Integer last;
+    TransferRow(Track track, LinearLayout labels, LinearLayout row) {
+      this.track = track;
+      TextView badge = text("✔", 12, Color.BLACK, true);
+      badge.setGravity(Gravity.CENTER);
+      android.graphics.drawable.GradientDrawable circle = new android.graphics.drawable.GradientDrawable();
+      circle.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+      circle.setColor(0xff1ed760);
+      badge.setBackground(circle);
+      badge.setContentDescription("Disponível sem internet");
+      row.addView(badge, size(20, 20));
+      check = badge;
+      caption = text("", 12, TEXT, false);
+      labels.addView(caption);
+      bar = new ProgressBar(MainActivity.this, null, android.R.attr.progressBarStyleHorizontal);
+      bar.setProgressTintList(ColorStateList.valueOf(DOWNLOAD_BLUE));
+      bar.setIndeterminateTintList(ColorStateList.valueOf(DOWNLOAD_BLUE));
+      labels.addView(bar, size(-1, 6));
+      refresh();
+    }
+    void refresh() {
+      Integer percent = DownloadService.progress.get(track.id);
+      int state = percent == null ? -3 : percent;
+      if (last != null && last == state) return;
+      last = state;
+      Track local = preferred(track);
+      String path = local.uri.startsWith("file:") ? Uri.parse(local.uri).getPath() : null;
+      boolean saved = local.offline() && (path == null || new File(path).isFile());
+      check.setVisibility(saved ? View.VISIBLE : View.GONE);
+      boolean pending = !saved && percent != null;
+      caption.setVisibility(pending ? View.VISIBLE : View.GONE);
+      bar.setVisibility(pending && state != DownloadService.QUEUED ? View.VISIBLE : View.GONE);
+      if (pending) {
+        caption.setText(state == DownloadService.QUEUED ? "Na fila" : state < 0 ? "Preparando…" : "Baixando · " + state + "%");
+        bar.setIndeterminate(state < 0);
+        if (state >= 0) bar.setProgress(state);
+      }
+    }
+  }
   private static final int DOWNLOAD_BLUE = 0xff369bff;
   private final BroadcastReceiver downloads =
       new BroadcastReceiver() {
@@ -130,7 +184,20 @@ public final class MainActivity extends Activity {
           if (intent.getBooleanExtra("done", false)) {
             if (intent.getBooleanExtra("error", false)) error("Download", message);
             else toast(message);
-            if (tab == 0 || tab == 2 || tab == 4) renderPage();
+            if (tab == 2 && trackList != null) {
+              int first = trackList.getFirstVisiblePosition();
+              View top = trackList.getChildAt(0);
+              int offset = top == null ? 0 : top.getTop();
+              renderPage();
+              if (trackList != null) trackList.setSelectionFromTop(first, offset);
+            } else if (tab == 0 || tab == 4) renderPage();
+            else if (trackList != null) {
+              for (int i = 0; i < trackList.getChildCount(); i++) {
+                Object tag = trackList.getChildAt(i).getTag();
+                if (tag instanceof TransferRow) ((TransferRow) tag).last = null;
+              }
+              refreshTransfers();
+            }
           }
         }
       };
@@ -140,6 +207,7 @@ public final class MainActivity extends Activity {
         public void run() {
           if (visible) {
             updatePlayback();
+            refreshTransfers();
             handler.postDelayed(this, 500);
           }
         }
@@ -462,6 +530,7 @@ public final class MainActivity extends Activity {
   private void renderPage() {
     if (isFinishing()) return;
     body.removeAllViews();
+    trackList = null;
     downloadStatus = null;
     renderNav();
     if (tab == 0) renderHome();
@@ -735,11 +804,12 @@ public final class MainActivity extends Activity {
         }
       });
     }
+    trackList = list;
     list.setAdapter(adapter);
     body.addView(list);
   }
 
-  private View trackRow(Track t, List<Track> queue, int index) {
+  View trackRow(Track t, List<Track> queue, int index) {
     LinearLayout row = row();
     row.setPadding(dp(22), dp(7), dp(12), dp(7));
     ImageView art = new ImageView(this);
@@ -762,6 +832,7 @@ public final class MainActivity extends Activity {
     artist.setEllipsize(TextUtils.TruncateAt.END);
     labels.addView(artist);
     row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
+    row.setTag(new TransferRow(t, labels, row));
     if (t.duration > 0) {
       TextView time = text(time(t.duration), 11, MUTED, false);
       row.addView(time, size(38, -2));

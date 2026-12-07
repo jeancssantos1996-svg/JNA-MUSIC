@@ -25,6 +25,7 @@ public final class DownloadService extends Service {
   private final ExecutorService worker = Executors.newSingleThreadExecutor();
   private final AtomicInteger pending = new AtomicInteger();
   private final Handler main = new Handler(Looper.getMainLooper());
+  static final int QUEUED = -2;
   static final java.util.concurrent.ConcurrentMap<String,Integer> progress = new java.util.concurrent.ConcurrentHashMap<>();
   private volatile Thread transferring;
   private volatile String activeId;
@@ -89,7 +90,7 @@ public final class DownloadService extends Service {
     final Track t;
     try { t = Track.from(new JSONObject(json)); }
     catch (Exception invalid) { if (pending.get() == 0) stopSelf(); return START_NOT_STICKY; }
-    if (progress.putIfAbsent(t.id, -1) != null) return START_NOT_STICKY;
+    if (progress.putIfAbsent(t.id, QUEUED) != null) return START_NOT_STICKY;
     Notification n = notification("JNA MUSIC", "Preparando download…", -1, true);
     if (Build.VERSION.SDK_INT >= 29)
       startForeground(2, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
@@ -111,6 +112,7 @@ public final class DownloadService extends Service {
         () -> {
           File output = null;
           try {
+            progress.put(t.id, -1);
             transferring = Thread.currentThread();
             Track existing = Library.get(this).find(t.id);
             if (existing != null && existing.offline()) {
@@ -130,8 +132,8 @@ public final class DownloadService extends Service {
                 quality,
                 activeId,
                 (value, eta, line) -> {
-                  int percent = Math.min(99, value.intValue());
-                  progress.put(t.id, percent);
+                  int measured = Math.max(-1, Math.min(99, value.intValue()));
+                  int percent = progress.compute(t.id, (id, prior) -> measured < 0 && prior != null ? prior : measured);
                   if (System.currentTimeMillis() - notified > 700) {
                     notified = System.currentTimeMillis();
                     getSystemService(NotificationManager.class)
