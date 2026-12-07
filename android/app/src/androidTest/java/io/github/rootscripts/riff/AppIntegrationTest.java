@@ -81,14 +81,19 @@ public class AppIntegrationTest {
         try {
           assertTrue(panel.isShowing());
           assertEquals("Atualizar yt-dlp", panel.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).getText().toString());
-          assertEquals("Testar fontes", panel.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).getText().toString());
+          assertNotNull(panel.getWindow().getDecorView().findViewWithTag("Automático"));
           android.widget.RadioButton option = panel.getWindow().getDecorView().findViewWithTag("NewPipe");
           assertNotNull(option);
           option.performClick();
           assertTrue(option.isChecked());
+          assertEquals("Testar NewPipe", panel.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).getText().toString());
+          panel.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).performClick();
+          assertFalse(option.isEnabled());
         } finally { panel.dismiss(); }
       });
       assertEquals("NewPipe", prefs.getString("downloadEngine", "yt-dlp"));
+      Online.init(context);
+      assertEquals(BuildConfig.BUNDLED_ENGINE, Online.installedVersion(new File(context.getNoBackupFilesDir(), "youtubedl-android/yt-dlp/yt-dlp")));
     } finally {
       prefs.edit().putString("downloadEngine", previous).apply();
       main(activity::finish);
