@@ -76,21 +76,18 @@ public class AppIntegrationTest {
     MainActivity activity = (MainActivity) inst.startActivitySync(
         new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
     try {
-      java.lang.reflect.Method open = MainActivity.class.getDeclaredMethod("downloadEngines");
-      open.setAccessible(true);
       main(() -> {
-        try { open.invoke(activity); }
-        catch (Exception e) { throw new AssertionError(e); }
+        android.app.AlertDialog panel = activity.downloadEngines();
+        try {
+          assertTrue(panel.isShowing());
+          assertEquals("Atualizar yt-dlp", panel.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).getText().toString());
+          assertEquals("Testar fontes", panel.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).getText().toString());
+          android.widget.RadioButton option = panel.getWindow().getDecorView().findViewWithTag("NewPipe");
+          assertNotNull(option);
+          option.performClick();
+          assertTrue(option.isChecked());
+        } finally { panel.dismiss(); }
       });
-      inst.waitForIdleSync();
-      android.view.accessibility.AccessibilityNodeInfo root = inst.getUiAutomation().getRootInActiveWindow();
-      assertNotNull(root);
-      assertFalse(root.findAccessibilityNodeInfosByText("Atualizar yt-dlp").isEmpty());
-      assertFalse(root.findAccessibilityNodeInfosByText("Testar fontes").isEmpty());
-      for (android.view.accessibility.AccessibilityNodeInfo node : root.findAccessibilityNodeInfosByText("NewPipe")) {
-        if (node.isCheckable()) assertTrue(node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK));
-      }
-      inst.waitForIdleSync();
       assertEquals("NewPipe", prefs.getString("downloadEngine", "yt-dlp"));
     } finally {
       prefs.edit().putString("downloadEngine", previous).apply();

@@ -2232,7 +2232,7 @@ public final class MainActivity extends Activity {
           new SessionCommand(PlaybackService.EFFECTS, Bundle.EMPTY), Bundle.EMPTY);
   }
 
-  private void downloadEngines() {
+  AlertDialog downloadEngines() {
     Track active = current();
     boolean useTrack = active != null && Online.validSource(active.source);
     String url = useTrack ? active.source : "https://www.youtube.com/watch?v=jNQXAC9IVRw";
@@ -2247,6 +2247,7 @@ public final class MainActivity extends Activity {
       String engine = engines[i];
       android.widget.RadioButton choice = new android.widget.RadioButton(this);
       choice.setId(View.generateViewId());
+      choice.setTag(engine);
       choice.setText(engine);
       choice.setTextColor(TEXT);
       group.addView(choice);
@@ -2343,6 +2344,7 @@ public final class MainActivity extends Activity {
         runOnUiThread(() -> { if (!closed.get()) { test.setEnabled(true); update.setEnabled(true); } });
       }));
     });
+    return dialog;
   }
 
   private void renderSettings() {
