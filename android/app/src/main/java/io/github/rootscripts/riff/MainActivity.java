@@ -2232,6 +2232,119 @@ public final class MainActivity extends Activity {
           new SessionCommand(PlaybackService.EFFECTS, Bundle.EMPTY), Bundle.EMPTY);
   }
 
+  private void downloadEngines() {
+    Track active = current();
+    boolean useTrack = active != null && Online.validSource(active.source);
+    String url = useTrack ? active.source : "https://www.youtube.com/watch?v=jNQXAC9IVRw";
+    String title = useTrack ? active.title : "Me at the zoo (vídeo curto de teste)";
+    String[] engines = {"yt-dlp", "NewPipe"};
+    LinearLayout panel = paddedColumn();
+    panel.addView(text("Escolha como obter o áudio do YouTube.", 14, TEXT, false));
+    android.widget.RadioGroup group = new android.widget.RadioGroup(this);
+    panel.addView(group);
+    TextView[] statuses = new TextView[engines.length];
+    for (int i = 0; i < engines.length; i++) {
+      String engine = engines[i];
+      android.widget.RadioButton choice = new android.widget.RadioButton(this);
+      choice.setId(View.generateViewId());
+      choice.setText(engine);
+      choice.setTextColor(TEXT);
+      group.addView(choice);
+      if (engine.equals(settings.getString("downloadEngine", "yt-dlp"))) group.check(choice.getId());
+      choice.setOnClickListener(v -> settings.edit().putString("downloadEngine", engine).apply());
+    }
+    addSpace(panel, 10);
+    panel.addView(text("Testar as fontes baixa duas cópias temporárias de “" + title
+        + "” em MP3 e as apaga ao terminar.", 13, MUTED, false));
+    for (int i = 0; i < engines.length; i++) {
+      String engine = engines[i];
+      statuses[i] = text(engine + " · " + settings.getString("lastTest." + engine, "Ainda sem teste"), 13, TEXT, false);
+      addSpace(panel, 8);
+      panel.addView(statuses[i]);
+    }
+    AlertDialog dialog = new AlertDialog.Builder(this)
+        .setTitle("Mecanismo de download").setView(scroll(panel))
+        .setPositiveButton("Fechar", null).setNeutralButton("Testar fontes", null)
+        .setNegativeButton("Atualizar yt-dlp", null).create();
+    dialog.show();
+    android.widget.Button test = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+    android.widget.Button update = dialog.getButton(AlertDialog.BUTTON_NEGATIVE);
+    String process = "engine-test-" + java.util.UUID.randomUUID();
+    java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
+    java.util.concurrent.atomic.AtomicReference<java.util.concurrent.Future<?>> task = new java.util.concurrent.atomic.AtomicReference<>();
+    dialog.setOnDismissListener(v -> {
+      closed.set(true);
+      java.util.concurrent.Future<?> running = task.get();
+      if (running != null && !running.isDone()) {
+        running.cancel(true);
+        YoutubeDL.getInstance().destroyProcessById(process);
+      }
+      if (!isDestroyed() && !isFinishing() && tab == 3) renderPage();
+    });
+    update.setOnClickListener(v -> {
+      test.setEnabled(false);
+      update.setEnabled(false);
+      update.setText("Atualizando…");
+      RiffApplication.IO.execute(() -> {
+        String message;
+        try {
+          Online.init(this);
+          YoutubeDL.getInstance().updateYoutubeDL(this, YoutubeDL.UpdateChannel._STABLE);
+          settings.edit().remove("lastTest.yt-dlp").remove("lastTest.NewPipe").apply();
+          message = "yt-dlp atualizado. Toque em Testar fontes para conferir.";
+        } catch (Exception e) { message = "Falha na atualização: " + DownloadService.friendly(e); }
+        String result = message;
+        runOnUiThread(() -> {
+          if (closed.get() || isDestroyed()) return;
+          for (int i = 0; i < engines.length; i++)
+            statuses[i].setText(engines[i] + " · " + settings.getString("lastTest." + engines[i], "Ainda sem teste"));
+          toast(result);
+          test.setEnabled(true); update.setEnabled(true); update.setText("Atualizar yt-dlp");
+        });
+      });
+    });
+    test.setOnClickListener(v -> {
+      test.setEnabled(false);
+      update.setEnabled(false);
+      for (int i = 0; i < engines.length; i++) statuses[i].setText(engines[i] + " · Aguardando…");
+      task.set(RiffApplication.IO.submit(() -> {
+        for (int i = 0; i < engines.length && !closed.get(); i++) {
+          String engine = engines[i];
+          TextView status = statuses[i];
+          runOnUiThread(() -> { if (!closed.get()) status.setText(engine + " · Baixando e verificando…"); });
+          String result;
+          File folder = new File(getCacheDir(), process + "-" + i);
+          try {
+            if (!folder.mkdirs()) throw new java.io.IOException("Falha ao criar pasta temporária.");
+            File audio = new File(folder, "teste.mp3");
+            Online.downloadWith(this, engine, url, audio, "mp3", "128K", process,
+                (pct, eta, line) -> kotlin.Unit.INSTANCE);
+            android.media.MediaMetadataRetriever reader = new android.media.MediaMetadataRetriever();
+            try {
+              reader.setDataSource(audio.getAbsolutePath());
+              if (Long.parseLong(reader.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)) <= 0)
+                throw new java.io.IOException("Áudio inválido.");
+            } finally { reader.release(); }
+            result = "Funcionou";
+          } catch (Exception e) {
+            result = "Falhou: " + DownloadService.friendly(e);
+          } finally {
+            File[] leftovers = folder.listFiles();
+            if (leftovers != null) for (File file : leftovers) file.delete();
+            folder.delete();
+          }
+          if (closed.get()) break;
+          String stamp = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,
+              java.text.DateFormat.SHORT, new Locale("pt", "BR")).format(new java.util.Date());
+          String report = result + " · " + title + " · " + stamp;
+          settings.edit().putString("lastTest." + engine, report).apply();
+          runOnUiThread(() -> { if (!closed.get()) status.setText(engine + " · " + report); });
+        }
+        runOnUiThread(() -> { if (!closed.get()) { test.setEnabled(true); update.setEnabled(true); } });
+      }));
+    });
+  }
+
   private void renderSettings() {
     LinearLayout page = paddedColumn();
     page.addView(heading("Do seu jeito", "Configurações"));
@@ -2256,21 +2369,8 @@ public final class MainActivity extends Activity {
     settingsCard(
         page,
         "Mecanismo de download",
-        "Atualize o yt-dlp quando as fontes de música mudarem",
-        () -> {
-          toast("Atualizando o mecanismo de download…");
-          RiffApplication.IO.execute(
-              () -> {
-                try {
-                  Online.init(this);
-                  YoutubeDL.getInstance().updateYoutubeDL(this, YoutubeDL.UpdateChannel._STABLE);
-                  runOnUiThread(() -> toast("Mecanismo de download atualizado"));
-                } catch (Exception e) {
-                  runOnUiThread(
-                      () -> error("Falha ao atualizar o mecanismo", DownloadService.friendly(e)));
-                }
-              });
-        });
+        "Fonte selecionada: " + settings.getString("downloadEngine", "yt-dlp"),
+        this::downloadEngines);
     addSpace(page, 12);
     settingsCard(
         page,
@@ -2313,7 +2413,7 @@ public final class MainActivity extends Activity {
     settingsCard(
         page,
         "Sobre o JNA MUSIC",
-        "1.5.1 para Android · baseado em rootscripts/riff",
+        "1.6 para Android · baseado em rootscripts/riff",
         () ->
             new AlertDialog.Builder(this)
                 .setTitle("JNA MUSIC")

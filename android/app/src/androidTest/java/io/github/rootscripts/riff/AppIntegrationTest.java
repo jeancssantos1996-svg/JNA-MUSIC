@@ -69,6 +69,35 @@ public class AppIntegrationTest {
     return track;
   }
 
+  @Test public void downloadSourceSelectionIsSaved() throws Exception {
+    android.app.Instrumentation inst = InstrumentationRegistry.getInstrumentation();
+    android.content.SharedPreferences prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE);
+    String previous = prefs.getString("downloadEngine", "yt-dlp");
+    MainActivity activity = (MainActivity) inst.startActivitySync(
+        new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    try {
+      java.lang.reflect.Method open = MainActivity.class.getDeclaredMethod("downloadEngines");
+      open.setAccessible(true);
+      main(() -> {
+        try { open.invoke(activity); }
+        catch (Exception e) { throw new AssertionError(e); }
+      });
+      inst.waitForIdleSync();
+      android.view.accessibility.AccessibilityNodeInfo root = inst.getUiAutomation().getRootInActiveWindow();
+      assertNotNull(root);
+      assertFalse(root.findAccessibilityNodeInfosByText("Atualizar yt-dlp").isEmpty());
+      assertFalse(root.findAccessibilityNodeInfosByText("Testar fontes").isEmpty());
+      for (android.view.accessibility.AccessibilityNodeInfo node : root.findAccessibilityNodeInfosByText("NewPipe")) {
+        if (node.isCheckable()) assertTrue(node.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK));
+      }
+      inst.waitForIdleSync();
+      assertEquals("NewPipe", prefs.getString("downloadEngine", "yt-dlp"));
+    } finally {
+      prefs.edit().putString("downloadEngine", previous).apply();
+      main(activity::finish);
+    }
+  }
+
   @Test
   public void importsAudioAndPersistsPlaylistAndLyrics() throws Exception {
     Track track = fixture();

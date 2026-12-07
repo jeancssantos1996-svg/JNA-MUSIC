@@ -58,10 +58,20 @@ public final class Online {
       String processId,
       kotlin.jvm.functions.Function3<Float, Long, String, kotlin.Unit> callback)
       throws Exception {
+    String engine = c.getSharedPreferences("settings", Context.MODE_PRIVATE).getString("downloadEngine", "yt-dlp");
+    downloadWith(c, engine, t.source.isEmpty() ? t.uri : t.source, destination, format, quality, processId, callback);
+  }
+
+  static void downloadWith(Context c, String engine, String source, File destination, String format, String quality,
+      String processId, kotlin.jvm.functions.Function3<Float, Long, String, kotlin.Unit> callback) throws Exception {
     init(c);
-    String source = t.source.isEmpty() ? t.uri : t.source;
     if (!validSource(source))
       throw new IllegalArgumentException("Use um link do YouTube Music.");
+    if ("NewPipe".equals(engine)) {
+      Stream stream = MusicCatalog.stream(source);
+      source = stream.url;
+    }
+    if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
     extractAudio(source, destination, format, quality, processId, callback);
   }
 
