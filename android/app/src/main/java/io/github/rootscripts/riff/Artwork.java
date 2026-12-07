@@ -42,50 +42,76 @@ public final class Artwork {
       };
 
   public static void load(ImageView view, Track track) {
-    String key = track.artwork;
+    load(view, track, false);
+  }
+
+  public static void load(ImageView view, Track track, boolean full) {
+    String original = track.artwork;
+    String key = track.id + "|" + original + (full ? "|full" : "|thumb");
     view.setTag(key);
     view.setImageResource(R.mipmap.ic_launcher);
     view.setScaleType(ImageView.ScaleType.FIT_CENTER);
     view.setPadding(10, 10, 10, 10);
     view.setBackgroundColor(Color.rgb(16, 16, 16));
-    if (key.isEmpty()) return;
-    Bitmap bitmap = cache.get(key);
-    if (bitmap != null) {
-      set(view, bitmap);
-      return;
-    }
-    RiffApplication.IO.execute(
-        () -> {
-          HttpURLConnection conn = null;
-          try {
-            InputStream in;
-            if (key.startsWith("https://")) {
-              conn = (HttpURLConnection) new URL(key).openConnection();
-              conn.setConnectTimeout(8000);
-              conn.setReadTimeout(8000);
-              in = conn.getInputStream();
-            } else if (key.startsWith("file:") || key.startsWith("content:"))
-              in = view.getContext().getContentResolver().openInputStream(Uri.parse(key));
-            else return;
-            if (in == null) return;
-            Bitmap image;
-            try (InputStream stream = in) {
-              BitmapFactory.Options opt = new BitmapFactory.Options();
-              opt.inSampleSize = 2;
-              image = BitmapFactory.decodeStream(stream, null, opt);
-            }
-            if (image != null) {
-              cache.put(key, image);
-              view.post(
-                  () -> {
-                    if (key.equals(view.getTag())) set(view, image);
-                  });
-            }
-          } catch (Exception ignored) {
-          } finally {
-            if (conn != null) conn.disconnect();
-          }
-        });
+    Bitmap cached = cache.get(key);
+    if (cached != null) { set(view, cached); return; }
+    RiffApplication.IO.execute(() -> {
+      java.util.LinkedHashSet<String> candidates = new java.util.LinkedHashSet<>();
+      if (full && original.startsWith("https://")) {
+        String host = Uri.parse(original).getHost();
+        if (host != null && (host.endsWith(".ggpht.com") || host.endsWith(".googleusercontent.com")))
+          candidates.add(original.replaceFirst("=w[0-9]+-h[0-9]+", "=w1200-h1200"));
+        if (track.id.matches("yt_[A-Za-z0-9_-]{11}")) {
+          String prefix = "https://i.ytimg.com/vi/" + track.id.substring(3) + "/";
+          candidates.add(prefix + "maxresdefault.jpg");
+          candidates.add(prefix + "hqdefault.jpg");
+        }
+      }
+      candidates.add(original);
+      for (String candidate : candidates) {
+        if (!key.equals(view.getTag())) return;
+        try {
+          Bitmap image = read(view.getContext(), candidate, full ? 1280 : 192);
+          if (image == null) continue;
+          cache.put(key, image);
+          view.post(() -> { if (key.equals(view.getTag())) set(view, image); });
+          return;
+        } catch (Exception ignored) { }
+      }
+    });
+  }
+
+  private static Bitmap read(android.content.Context context, String source, int pixels) throws Exception {
+    HttpURLConnection conn = null;
+    try {
+      InputStream input;
+      if (source.startsWith("https://")) {
+        conn = (HttpURLConnection)new URL(source).openConnection();
+        conn.setConnectTimeout(5000);
+        conn.setReadTimeout(8000);
+        input = conn.getInputStream();
+      } else if (source.startsWith("file:") || source.startsWith("content:"))
+        input = context.getContentResolver().openInputStream(Uri.parse(source));
+      else return null;
+      if (input == null) return null;
+      try (InputStream in = input; java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+        byte[] buffer = new byte[16384];
+        int count;
+        while ((count = in.read(buffer)) != -1) {
+          if (out.size() + count > 12 * 1024 * 1024) return null;
+          out.write(buffer, 0, count);
+        }
+        byte[] data = out.toByteArray();
+        BitmapFactory.Options opt = new BitmapFactory.Options();
+        opt.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(data, 0, data.length, opt);
+        opt.inJustDecodeBounds = false;
+        opt.inSampleSize = 1;
+        while (Math.max(opt.outWidth, opt.outHeight) / opt.inSampleSize > pixels * 2)
+          opt.inSampleSize *= 2;
+        return BitmapFactory.decodeByteArray(data, 0, data.length, opt);
+      }
+    } finally { if (conn != null) conn.disconnect(); }
   }
 
   private static void set(ImageView view, Bitmap image) {

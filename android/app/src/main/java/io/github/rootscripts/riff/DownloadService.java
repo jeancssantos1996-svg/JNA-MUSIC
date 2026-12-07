@@ -25,7 +25,15 @@ public final class DownloadService extends Service {
   private final ExecutorService worker = Executors.newSingleThreadExecutor();
   private final AtomicInteger pending = new AtomicInteger();
   private final Handler main = new Handler(Looper.getMainLooper());
+  static final java.util.concurrent.ConcurrentMap<String,Integer> progress = new java.util.concurrent.ConcurrentHashMap<>();
+  private volatile Thread transferring;
   private volatile String activeId;
+  private void cancelActive() {
+    Thread thread = transferring;
+    if (thread != null) thread.interrupt();
+    String id = activeId;
+    if (id != null) YoutubeDL.getInstance().destroyProcessById(id);
+  }
   private volatile long notified;
 
   @Override
@@ -74,15 +82,19 @@ public final class DownloadService extends Service {
       return START_NOT_STICKY;
     }
     if (CANCEL.equals(intent.getAction())) {
-      if (activeId != null) YoutubeDL.getInstance().destroyProcessById(activeId);
+      cancelActive();
       return START_NOT_STICKY;
     }
+    String json = intent.getStringExtra("track");
+    final Track t;
+    try { t = Track.from(new JSONObject(json)); }
+    catch (Exception invalid) { if (pending.get() == 0) stopSelf(); return START_NOT_STICKY; }
+    if (progress.putIfAbsent(t.id, -1) != null) return START_NOT_STICKY;
     Notification n = notification("JNA MUSIC", "Preparando download…", -1, true);
     if (Build.VERSION.SDK_INT >= 29)
       startForeground(2, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
     else startForeground(2, n);
     pending.incrementAndGet();
-    String json = intent.getStringExtra("track");
     String requestedFormat = intent.getStringExtra("format"),
         requestedQuality = intent.getStringExtra("quality");
     final String format =
@@ -99,7 +111,7 @@ public final class DownloadService extends Service {
         () -> {
           File output = null;
           try {
-            Track t = Track.from(new JSONObject(json));
+            transferring = Thread.currentThread();
             Track existing = Library.get(this).find(t.id);
             if (existing != null && existing.offline()) {
               event("Esta música já está disponível sem internet", false, true);
@@ -117,7 +129,9 @@ public final class DownloadService extends Service {
                 format,
                 quality,
                 activeId,
-                (progress, eta, line) -> {
+                (value, eta, line) -> {
+                  int percent = Math.min(99, value.intValue());
+                  progress.put(t.id, percent);
                   if (System.currentTimeMillis() - notified > 700) {
                     notified = System.currentTimeMillis();
                     getSystemService(NotificationManager.class)
@@ -125,10 +139,10 @@ public final class DownloadService extends Service {
                             2,
                             notification(
                                 t.title,
-                                "Baixando • " + progress.intValue() + "%",
-                                progress.intValue(),
+                                percent < 0 ? "Baixando…" : "Baixando • " + percent + "%",
+                                percent,
                                 true));
-                    event(t.title + " • " + progress.intValue() + "%", false, false);
+                    event(t.title + " • " + percent + "%", false, false);
                   }
                   return kotlin.Unit.INSTANCE;
                 });
@@ -137,14 +151,17 @@ public final class DownloadService extends Service {
             Library.get(this).put(t);
             event("Disponível sem internet: " + t.title, false, true);
           } catch (Exception e) {
-            if (output != null) cleanup(output);
+            if (output != null && !output.isFile()) cleanup(output);
             event(
-                e instanceof YoutubeDL.CanceledException
+                e instanceof InterruptedException || e instanceof YoutubeDL.CanceledException
                     ? "Download cancelado"
                     : "Falha no download: " + friendly(e),
                 true,
                 true);
           } finally {
+            transferring = null;
+            Thread.interrupted();
+            progress.remove(t.id);
             activeId = null;
             if (pending.decrementAndGet() == 0)
               main.post(
@@ -185,7 +202,7 @@ public final class DownloadService extends Service {
 
   @Override
   public void onTimeout(int startId, int fgsType) {
-    if (activeId != null) YoutubeDL.getInstance().destroyProcessById(activeId);
+    cancelActive();
     stopForeground(STOP_FOREGROUND_REMOVE);
     stopSelf();
   }
@@ -197,7 +214,7 @@ public final class DownloadService extends Service {
 
   @Override
   public void onDestroy() {
-    if (activeId != null) YoutubeDL.getInstance().destroyProcessById(activeId);
+    cancelActive();
     worker.shutdownNow();
     super.onDestroy();
   }

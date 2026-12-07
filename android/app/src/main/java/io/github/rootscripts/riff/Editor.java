@@ -44,20 +44,7 @@ public final class Editor {
                 "-metadata",
                 "artist=" + t.artist,
                 output.getAbsolutePath()));
-    ProcessBuilder builder = new ProcessBuilder(args).redirectErrorStream(true);
-    File ffmpegDir = new File(c.getNoBackupFilesDir(), "youtubedl-android/packages/ffmpeg/usr/lib");
-    File pythonDir = new File(c.getNoBackupFilesDir(), "youtubedl-android/packages/python/usr/lib");
-    builder
-        .environment()
-        .put(
-            "LD_LIBRARY_PATH",
-            c.getApplicationInfo().nativeLibraryDir
-                + ":"
-                + pythonDir.getAbsolutePath()
-                + ":"
-                + ffmpegDir.getAbsolutePath());
-    builder.environment().put("TMPDIR", c.getCacheDir().getAbsolutePath());
-    Process process = builder.start();
+    Process process = startFfmpeg(c, args);
     Thread killer =
         new Thread(
             () -> {
@@ -85,5 +72,21 @@ public final class Editor {
     edited.duration = (long) ((end - start) * 1000);
     Library.get(c).put(edited);
     return edited;
+  }
+  static Process startFfmpeg(Context c, List<String> args) throws Exception {
+    ProcessBuilder builder = new ProcessBuilder(args).redirectErrorStream(true);
+    File ffmpegDir = new File(c.getNoBackupFilesDir(), "youtubedl-android/packages/ffmpeg/usr/lib");
+    File pythonDir = new File(c.getNoBackupFilesDir(), "youtubedl-android/packages/python/usr/lib");
+    builder
+        .environment()
+        .put(
+            "LD_LIBRARY_PATH",
+            c.getApplicationInfo().nativeLibraryDir
+                + ":"
+                + pythonDir.getAbsolutePath()
+                + ":"
+                + ffmpegDir.getAbsolutePath());
+    builder.environment().put("TMPDIR", c.getCacheDir().getAbsolutePath());
+    return builder.start();
   }
 }

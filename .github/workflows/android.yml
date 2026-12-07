@@ -86,16 +86,16 @@ jobs:
       - name: Publish the Android preview
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: android-v1.4-${{ github.run_id }}
+          RELEASE_TAG: android-v1.5-${{ github.run_id }}
         run: |
           if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" \
-              --title 'JNA MUSIC 1.4 para Android' \
+              --title 'JNA MUSIC 1.5 para Android' \
               --notes 'APK de teste assinado para Android 8 ou superior.' --prerelease --draft
           fi
           gh release upload "$RELEASE_TAG" release/JNA-MUSIC-arm64.apk \
             release/JNA-MUSIC-universal.apk release/riff-project-source.zip \
             release/SHA256SUMS.txt --clobber
           gh release edit "$RELEASE_TAG" --target "$GITHUB_SHA" \
-            --title 'JNA MUSIC 1.4 para Android' \
+            --title 'JNA MUSIC 1.5 para Android' \
             --notes 'APK de teste assinado para Android 8 ou superior.' --prerelease --draft=false

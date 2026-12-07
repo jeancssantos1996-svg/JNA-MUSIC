@@ -53,16 +53,27 @@ final class MusicCatalog {
     } finally { conn.disconnect(); }
   }
 
+  interface NextPage { Result load() throws Exception; }
+
+  static final class Result {
+    final List<Track> tracks;
+    final NextPage next;
+    Result(List<Track> tracks, NextPage next) { this.tracks = tracks; this.next = next; }
+  }
+
   static List<Track> search(String query, boolean deezer) throws Exception {
+    return firstPage(query, deezer).tracks;
+  }
+
+  static Result firstPage(String query, boolean deezer) throws Exception {
     String endpoint = CatalogLinks.endpoint(query);
     if (deezer && endpoint != null && endpoint.startsWith("https://api.deezer.com/track/"))
-      return List.of(deezerTrack(json(endpoint)));
+      return new Result(List.of(deezerTrack(json(endpoint))), null);
     String title = CatalogLinks.lookup(query);
     String term = title == null ? query : title;
     List<Track> tracks = new ArrayList<>();
     if (deezer) {
-      JSONArray hits = json("https://api.deezer.com/search/track?limit=20&q=" + Uri.encode(term)).getJSONArray("data");
-      for (int i = 0; i < hits.length(); i++) tracks.add(deezerTrack(hits.getJSONObject(i)));
+      return deezerPage("https://api.deezer.com/search/track?limit=20&q=" + Uri.encode(term));
     } else if (Online.validSource(term)) {
       String id = ServiceList.YouTube.getStreamLHFactory().getId(term);
       String url = "https://music.youtube.com/watch?v=" + id;
@@ -72,32 +83,49 @@ final class MusicCatalog {
       track.artwork = info.optString("thumbnail_url");
       tracks.add(track);
     } else {
-      List<InfoItem> hits;
       try {
-        hits = youtubeHits(term, List.of(MUSIC_SONGS));
+        Result music = youtubeFirst(term, List.of(MUSIC_SONGS));
+        if (!music.tracks.isEmpty()) return music;
       } catch (Exception failure) {
         android.util.Log.w("MusicCatalog", "Busca de músicas indisponível", failure);
-        hits = List.of();
       }
-      if (hits.isEmpty()) hits = youtubeHits(term, List.of("videos"));
-      for (InfoItem item : hits) {
+      return youtubeFirst(term, List.of("videos"));
+    }
+    return new Result(tracks, null);
+  }
+
+  private static Result deezerPage(String url) throws Exception {
+    JSONObject response = json(url);
+    JSONArray hits = response.getJSONArray("data");
+    List<Track> tracks = new ArrayList<>();
+    for (int i = 0; i < hits.length(); i++) tracks.add(deezerTrack(hits.getJSONObject(i)));
+    String next = response.optString("next");
+    Uri uri = Uri.parse(next);
+    boolean more = "https".equals(uri.getScheme()) && "api.deezer.com".equals(uri.getHost()) && !url.equals(next);
+    return new Result(tracks, more ? () -> deezerPage(next) : null);
+  }
+
+  private static Result youtubeFirst(String term, List<String> filters) throws Exception {
+    SearchExtractor extractor = ServiceList.YouTube.getSearchExtractor(term, filters, "");
+    extractor.fetchPage();
+    return youtubePage(extractor, extractor.getInitialPage());
+  }
+
+  private static Result youtubePage(SearchExtractor extractor, ListExtractor.InfoItemsPage<InfoItem> page) throws Exception {
+    List<Track> tracks = new ArrayList<>();
+    for (InfoItem item : page.getItems()) {
         if (!(item instanceof StreamInfoItem)) continue;
         StreamInfoItem hit = (StreamInfoItem)item;
         String id = ServiceList.YouTube.getStreamLHFactory().getId(hit.getUrl());
         Track t = new Track("yt_" + id, hit.getName(), hit.getUploaderName(), hit.getUrl());
         t.source = "https://music.youtube.com/watch?v=" + id;
         t.duration = Math.max(0, hit.getDuration()) * 1000L;
-        if (!hit.getThumbnails().isEmpty()) t.artwork = hit.getThumbnails().get(0).getUrl();
+        hit.getThumbnails().stream().max(Comparator.comparingInt(image -> image.getWidth()))
+            .ifPresent(image -> t.artwork = image.getUrl());
         tracks.add(t);
-      }
     }
-    return tracks;
-  }
-
-  private static List<InfoItem> youtubeHits(String term, List<String> filters) throws Exception {
-    SearchExtractor extractor = ServiceList.YouTube.getSearchExtractor(term, filters, "");
-    extractor.fetchPage();
-    return extractor.getInitialPage().getItems();
+    Page token = page.getNextPage();
+    return new Result(tracks, Page.isValid(token) ? () -> youtubePage(extractor, extractor.getPage(token)) : null);
   }
 
   private static Track deezerTrack(JSONObject hit) throws Exception {
@@ -108,12 +136,24 @@ final class MusicCatalog {
     JSONObject album = hit.optJSONObject("album");
     if (album != null) {
       track.album = album.optString("title");
-      track.artwork = album.optString("cover_medium");
+      track.artwork = album.optString("cover_xl", album.optString("cover_big", album.optString("cover_medium")));
     }
     return track;
   }
 
+  private static final android.util.LruCache<String, Online.Stream> recent = new android.util.LruCache<>(12);
+
   static Online.Stream stream(String source) throws Exception {
+    Online.Stream cached = recent.get(source);
+    if (cached != null && System.currentTimeMillis() - cached.time < 300000L) return cached;
+    Online.Stream fresh = resolveStream(source);
+    recent.put(source, fresh);
+    return fresh;
+  }
+
+  static void expire(String source) { recent.remove(source); }
+
+  private static Online.Stream resolveStream(String source) throws Exception {
     Online.Stream result = new Online.Stream();
     String api = CatalogLinks.endpoint(source);
     if (api != null && api.startsWith("https://api.deezer.com/track/")) {

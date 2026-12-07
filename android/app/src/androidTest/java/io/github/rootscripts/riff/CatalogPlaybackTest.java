@@ -18,6 +18,55 @@ public final class CatalogPlaybackTest {
   @Test public void youtubeSearchAndPlayback() throws Exception { check(false); }
   @Test public void deezerSearchAndPlayback() throws Exception { check(true); }
 
+  @Test public void deezerBeyondTwenty() throws Exception {
+    MusicCatalog.Result first = MusicCatalog.firstPage("Daft Punk", true);
+    assertNotNull(first.next);
+    java.util.Set<String> ids = new java.util.HashSet<>();
+    for (Track track : first.tracks) ids.add(track.id);
+    for (Track track : first.next.load().tracks) ids.add(track.id);
+    assertTrue(ids.size() > 20);
+  }
+
+  @Test public void youtubeBeyondTwenty() throws Exception {
+    MusicCatalog.Result current = MusicCatalog.firstPage("Tz da Coronel", false);
+    java.util.Set<String> ids = new java.util.HashSet<>();
+    for (int i = 0; i < 4; i++) {
+      for (Track track : current.tracks) ids.add(track.id);
+      if (ids.size() > 20 || current.next == null) break;
+      current = current.next.load();
+    }
+    assertTrue("Distinct YouTube results: " + ids.size(), ids.size() > 20);
+  }
+
+  @Test public void downloadAndConvertOpenSample() throws Exception {
+    Context c = InstrumentationRegistry.getInstrumentation().getTargetContext();
+    Online.init(c);
+    Online.Stream stream = new Online.Stream();
+    stream.url = "https://raw.githubusercontent.com/mdn/webaudio-examples/main/audio-buffer/viper.ogg";
+    java.io.File out = java.io.File.createTempFile("probe", ".m4a", c.getCacheDir());
+    try {
+      Online.saveStream(c, stream, out, "m4a", "0", (pct, eta, line) -> kotlin.Unit.INSTANCE);
+      android.media.MediaMetadataRetriever reader = new android.media.MediaMetadataRetriever();
+      try {
+        reader.setDataSource(out.getPath());
+        assertTrue(Long.parseLong(reader.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)) > 500);
+      } finally { reader.release(); }
+    } finally { out.delete(); }
+  }
+
+  @Test public void downloadUserTrack() throws Exception {
+    Context c = InstrumentationRegistry.getInstrumentation().getTargetContext();
+    List<Track> hits = MusicCatalog.search("Não Temos Medo Tz da Coronel", false);
+    assertFalse(hits.isEmpty());
+    java.io.File dir = new java.io.File(c.getCacheDir(), "probe");
+    dir.mkdirs();
+    java.io.File out = new java.io.File(dir, "song.m4a");
+    try {
+      Online.download(c, hits.get(0), out, "m4a", "0", "probe-song", (pct, eta, line) -> kotlin.Unit.INSTANCE);
+      assertTrue(out.length() > 1024);
+    } finally { out.delete(); }
+  }
+
   @Test public void youtubeOfficialPlayer() throws Exception {
     Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
     java.util.List<Track> tracks = MusicCatalog.search("Daft Punk One More Time", false);

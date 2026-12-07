@@ -89,9 +89,15 @@ public final class MainActivity extends Activity {
   private final AtomicInteger searchGeneration = new AtomicInteger();
   private java.util.concurrent.Future<?> searchTask;
   private String searchProcess;
-  private final android.util.LruCache<String, List<Track>> searchCache = new android.util.LruCache<>(24);
+  private MusicCatalog.NextPage nextPage;
+  private boolean loadingMore, pageFailed;
+  private TextView searchSummary;
+  private final android.util.LruCache<String, MusicCatalog.Result> searchCache = new android.util.LruCache<>(24);
 
   private void cancelSearch() {
+    nextPage = null;
+    loadingMore = false;
+    pageFailed = false;
     if (searchProcess == null) return;
     searchProcess = null;
     if (searchTask != null) searchTask.cancel(true);
@@ -111,6 +117,9 @@ public final class MainActivity extends Activity {
   private ScrollView lyricsScroll;
   private int lastLyric = -1;
   private boolean seeking;
+  private FrameLayout saveButton;
+  private ProgressBar saveProgress;
+  private static final int DOWNLOAD_BLUE = 0xff369bff;
   private final BroadcastReceiver downloads =
       new BroadcastReceiver() {
         @Override
@@ -652,8 +661,7 @@ public final class MainActivity extends Activity {
     list.setClipToPadding(false);
     list.setPadding(0, 0, 0, dp(12));
     list.addHeaderView(header, null, false);
-    list.setAdapter(
-        new BaseAdapter() {
+    BaseAdapter adapter = new BaseAdapter() {
           @Override
           public int getCount() {
             return tracks.size();
@@ -673,7 +681,55 @@ public final class MainActivity extends Activity {
           public View getView(int i, View old, ViewGroup parent) {
             return trackRow(getItem(i), tracks, i);
           }
+        };
+    if (tracks == results && tab == 1) {
+      TextView footer = text("", 13, MUTED, false);
+      footer.setGravity(Gravity.CENTER);
+      footer.setPadding(0, dp(12), 0, dp(12));
+      list.addFooterView(footer, null, false);
+      Runnable more = () -> {
+        if (nextPage == null || loadingMore || tracks != results || tab != 1) return;
+        MusicCatalog.NextPage request = nextPage;
+        int generation = searchGeneration.get();
+        loadingMore = true;
+        pageFailed = false;
+        footer.setText("Carregando mais músicas…");
+        RiffApplication.SEARCH.execute(() -> {
+          try {
+            MusicCatalog.Result page = request.load();
+            runOnUiThread(() -> {
+              if (generation != searchGeneration.get() || tracks != results || isDestroyed()) return;
+              java.util.Set<String> seen = new java.util.HashSet<>();
+              for (Track t : tracks) seen.add(t.id);
+              for (Track t : page.tracks) if (seen.add(t.id)) tracks.add(t);
+              loadingMore = false;
+              nextPage = page.next;
+              footer.setText(nextPage == null ? "Fim dos resultados" : "");
+              searchMessage = tracks.size() + (searchPlatform == 2 ? " resultados no Deezer · prévias" : " resultados no YouTube Music");
+              if (searchSummary != null) searchSummary.setText(searchMessage);
+              adapter.notifyDataSetChanged();
+              if (tab == 1 && !list.isAttachedToWindow()) renderPage();
+            });
+          } catch (Exception failure) {
+            runOnUiThread(() -> {
+              if (generation != searchGeneration.get() || tracks != results || isDestroyed()) return;
+              loadingMore = false;
+              pageFailed = true;
+              footer.setText("Falha ao carregar. Toque para tentar novamente.");
+            });
+          }
         });
+      };
+      if (pageFailed) footer.setText("Falha ao carregar. Toque para tentar novamente.");
+      footer.setOnClickListener(v -> more.run());
+      list.setOnScrollListener(new android.widget.AbsListView.OnScrollListener() {
+        @Override public void onScrollStateChanged(android.widget.AbsListView v, int state) {}
+        @Override public void onScroll(android.widget.AbsListView v, int first, int visible, int total) {
+          if (visible > 0 && total > 0 && first + visible >= total - 3 && !pageFailed) more.run();
+        }
+      });
+    }
+    list.setAdapter(adapter);
     body.addView(list);
   }
 
@@ -790,6 +846,7 @@ public final class MainActivity extends Activity {
     head.addView(search);
     addSpace(head, 20);
     TextView status = text(searching ? "Buscando músicas…" : searchMessage, 13, MUTED, false);
+    searchSummary = status;
     status.setLineSpacing(dp(4), 1);
     head.addView(status);
     if (searching) {
@@ -842,9 +899,10 @@ public final class MainActivity extends Activity {
       return;
     }
     String key = platform + "|" + value;
-    List<Track> cached = searchCache.get(key);
+    MusicCatalog.Result cached = searchCache.get(key);
     if (cached != null) {
-      results = new ArrayList<>(cached);
+      results = new ArrayList<>(cached.tracks);
+      nextPage = cached.next;
       searching = false;
       searchMessage = results.size() + " resultados";
       renderPage();
@@ -858,13 +916,15 @@ public final class MainActivity extends Activity {
     searchTask = RiffApplication.SEARCH.submit(() -> {
       if (generation != searchGeneration.get()) return;
       try {
-        List<Track> found = MusicCatalog.search(value, platform == 2);
+        MusicCatalog.Result page = MusicCatalog.firstPage(value, platform == 2);
+        List<Track> found = page.tracks;
         runOnUiThread(() -> {
           if (generation != searchGeneration.get() || isDestroyed()) return;
           searching = false;
           searchProcess = null;
-          results = found;
-          if (!found.isEmpty()) searchCache.put(key, new ArrayList<>(found));
+          results = new ArrayList<>(found);
+          nextPage = page.next;
+          if (!found.isEmpty()) searchCache.put(key, page);
           searchMessage = found.size() + (platform == 2 ? " resultados no Deezer · prévias" : " resultados no YouTube Music");
           if (tab == 1) renderPage();
         });
@@ -1300,9 +1360,21 @@ public final class MainActivity extends Activity {
         renderedTrack = track.id;
         playerTitle.setText(track.title);
         playerArtist.setText(track.artist);
-        Artwork.load(playerArt, track);
+        Artwork.load(playerArt, track, true);
       }
       playerPlay.kind(controller.getPlayWhenReady() ? "pause" : "play");
+      Integer progress = DownloadService.progress.get(track.id);
+      boolean eligible = track.id.startsWith("yt_");
+      saveButton.setVisibility(eligible ? View.VISIBLE : View.GONE);
+      saveButton.setEnabled(progress == null && !track.offline());
+      ((Icon)saveButton.getChildAt(0)).kind(track.offline() ? "check" : "download");
+      saveButton.setContentDescription(track.offline() ? "Disponível sem internet" : "Baixar música");
+      saveProgress.setVisibility(progress == null ? View.GONE : View.VISIBLE);
+      if (progress != null) {
+        saveProgress.setIndeterminate(progress < 0);
+        if (progress >= 0) saveProgress.setProgress(progress);
+        saveProgress.setContentDescription(progress < 0 ? "Preparando download" : "Download " + progress + "%");
+      }
       playerLike.kind(library.liked(track.id) ? "heartfill" : "heart");
       playerShuffle.color(controller.getShuffleModeEnabled() ? accent : MUTED);
       playerRepeat.color(controller.getRepeatMode() != Player.REPEAT_MODE_OFF ? accent : MUTED);
@@ -1398,8 +1470,21 @@ public final class MainActivity extends Activity {
               }
             });
     playerLike = (Icon) like.getChildAt(0);
-    info.addView(like);
+    saveButton = iconButton("download", "Baixar música", TEXT, HIGH, 48, () -> {
+      Track selected = current();
+      if (selected != null && !selected.offline() && !DownloadService.progress.containsKey(selected.id))
+        queueDownload(selected, "m4a", "0");
+    });
+    info.addView(saveButton);
+    LinearLayout.LayoutParams heartSpace = size(48, 48);
+    heartSpace.leftMargin = dp(6);
+    info.addView(like, heartSpace);
     content.addView(info);
+    saveProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+    saveProgress.setProgressTintList(ColorStateList.valueOf(DOWNLOAD_BLUE));
+    saveProgress.setIndeterminateTintList(ColorStateList.valueOf(DOWNLOAD_BLUE));
+    saveProgress.setVisibility(View.GONE);
+    content.addView(saveProgress, size(-1, 8));
     addSpace(content, 18);
     playerSeek = new SeekBar(this);
     playerSeek.setProgressTintList(ColorStateList.valueOf(accent));
@@ -2228,7 +2313,7 @@ public final class MainActivity extends Activity {
     settingsCard(
         page,
         "Sobre o JNA MUSIC",
-        "1.4 para Android · baseado em rootscripts/riff",
+        "1.5 para Android · baseado em rootscripts/riff",
         () ->
             new AlertDialog.Builder(this)
                 .setTitle("JNA MUSIC")
