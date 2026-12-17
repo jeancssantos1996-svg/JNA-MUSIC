@@ -52,7 +52,7 @@ final class OnlineMediaSource extends BaseMediaSource implements MediaSource.Med
             if (track != null && track.offline()) resolved = track.mediaItem();
             else {
               Online.Stream stream =
-                  MusicCatalog.stream(original.localConfiguration.uri.getQueryParameter("url"));
+                  resolve(original.localConfiguration.uri.getQueryParameter("url"));
               http.setDefaultRequestProperties(stream.headers);
               for (java.util.Map.Entry<String, String> h : stream.headers.entrySet())
                 if ("User-Agent".equalsIgnoreCase(h.getKey())) http.setUserAgent(h.getValue());
@@ -78,6 +78,44 @@ final class OnlineMediaSource extends BaseMediaSource implements MediaSource.Med
                 });
           }
         });
+  }
+
+  // Use the configured extraction engine for playback, not just downloads.
+  private Online.Stream resolve(String source) throws Exception {
+    if (!Online.validSource(source)) throw new IOException("Fonte de áudio inválida.");
+    String engine = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        .getString("downloadEngine", "yt-dlp");
+    if ("NewPipe".equals(engine)) {
+      MusicCatalog.expire(source);
+      return MusicCatalog.stream(source);
+    }
+    Online.init(context);
+    com.yausername.youtubedl_android.YoutubeDLRequest request =
+        new com.yausername.youtubedl_android.YoutubeDLRequest(source)
+            .addOption("--no-playlist")
+            .addOption("--socket-timeout", 15)
+            .addOption("--retries", 1)
+            .addOption("--no-warnings")
+            .addOption("-f", "bestaudio[protocol=https]/bestaudio[protocol=http]/bestaudio")
+            .addOption("--dump-single-json")
+            .addOption("--skip-download");
+    String output = com.yausername.youtubedl_android.YoutubeDL.getInstance()
+        .execute(request).getOut();
+    org.json.JSONObject info = new org.json.JSONObject(output.trim());
+    Online.Stream stream = new Online.Stream();
+    stream.url = info.optString("url");
+    if (!stream.url.startsWith("https://"))
+      throw new IOException("O extrator não retornou um endereço HTTPS de áudio.");
+    stream.hls = info.optString("protocol").startsWith("m3u8");
+    org.json.JSONObject headers = info.optJSONObject("http_headers");
+    if (headers != null) {
+      java.util.Iterator<String> keys = headers.keys();
+      while (keys.hasNext()) {
+        String key = keys.next();
+        stream.headers.put(key, headers.getString(key));
+      }
+    }
+    return stream;
   }
 
   @Override
