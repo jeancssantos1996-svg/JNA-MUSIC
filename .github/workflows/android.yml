@@ -33,6 +33,15 @@ jobs:
           log-accepted-android-sdk-licenses: false
       - uses: gradle/actions/setup-gradle@v4
       - run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Restore existing APK signing key
+        env:
+          JNA_DEBUG_KEYSTORE: ${{ secrets.JNA_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$JNA_DEBUG_KEYSTORE" ]; then
+            mkdir -p "$HOME/.android"
+            printf '%s' "$JNA_DEBUG_KEYSTORE" | base64 --decode > "$HOME/.android/debug.keystore"
+            chmod 600 "$HOME/.android/debug.keystore"
+          fi
       - name: Build, lint and test Android
         run: chmod +x gradlew && ./gradlew :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
         working-directory: android
@@ -83,6 +92,17 @@ jobs:
           git archive --format=zip --prefix=riff-android/ -o release/riff-project-source.zip HEAD
           cd release
           sha256sum JNA-MUSIC-arm64.apk JNA-MUSIC-universal.apk riff-project-source.zip > SHA256SUMS.txt
+      - name: Verify update signing compatibility
+        run: |
+          sdkmanager 'build-tools;35.0.0'
+          expected=de0bb39f5ae967057622279ee92ec2868e48d65e1d9efc31b36974e1eff1cc97
+          for apk in release/*.apk; do
+            actual=$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)
+            if [ "$actual" != "$expected" ]; then
+              echo "::error::Assinatura incompatível com o APK instalado. Configure JNA_DEBUG_KEYSTORE_BASE64 com a chave original. Não desinstale o aplicativo."
+              exit 1
+            fi
+          done
       - name: Publish the Android preview
         env:
           GH_TOKEN: ${{ github.token }}
