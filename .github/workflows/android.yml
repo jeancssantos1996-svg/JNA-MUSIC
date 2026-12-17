@@ -52,8 +52,19 @@ jobs:
         with:
           api-level: 32
           arch: x86_64
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
           script: |
-            cd android && ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=io.github.rootscripts.riff.AppIntegrationTest#playsSeeksAndContinuesOutsideActivity,io.github.rootscripts.riff.AppIntegrationTest#downloadSourceSelectionIsSaved,io.github.rootscripts.riff.AppIntegrationTest#trackRowsShowDownloadState
+            cd "${GITHUB_WORKSPACE}/android"
+            adb shell am force-stop com.jnamusic.app
+            adb shell input keyevent 82
+            ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=io.github.rootscripts.riff.AppIntegrationTest#playsSeeksAndContinuesOutsideActivity
+            adb shell am force-stop com.jnamusic.app
+            adb shell input keyevent 82
+            cd android && ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=io.github.rootscripts.riff.AppIntegrationTest#downloadSourceSelectionIsSaved
+            adb shell am force-stop com.jnamusic.app
+            adb shell input keyevent 82
+            cd android && ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=io.github.rootscripts.riff.AppIntegrationTest#trackRowsShowDownloadState
             cd android && ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=io.github.rootscripts.riff.CatalogPlaybackTest || echo "Check live catalog results below"
       - name: Report live catalog results
         run: |
