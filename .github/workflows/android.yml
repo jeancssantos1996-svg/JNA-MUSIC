@@ -102,6 +102,15 @@ jobs:
           git archive --format=zip --prefix=riff-android/ -o release/riff-project-source.zip HEAD
           cd release
           sha256sum JNA-MUSIC-arm64.apk JNA-MUSIC-universal.apk riff-project-source.zip > SHA256SUMS.txt
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android SDK for signature verification
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+          log-accepted-android-sdk-licenses: false
       - name: Verify update signing compatibility
         run: |
           sdkmanager 'build-tools;35.0.0'
