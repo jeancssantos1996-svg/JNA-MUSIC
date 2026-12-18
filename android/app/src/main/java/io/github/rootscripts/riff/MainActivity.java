@@ -1404,14 +1404,33 @@ public final class MainActivity extends Activity {
       toast("Adicione uma música primeiro");
       return;
     }
+    int selectedIndex = Math.max(0, Math.min(start, queue.size() - 1));
+    Track selected = preferred(queue.get(selectedIndex));
+    // YouTube tracks use the official embedded player; downloaded files stay native.
+    if (!selected.offline() && Online.validSource(selected.source)) {
+      String id = selected.id.startsWith("yt_") ? selected.id.substring(3) : "";
+      if (!id.matches("[A-Za-z0-9_-]{11}")) {
+        toast("Link do YouTube inválido.");
+        return;
+      }
+      controller.pause();
+      startActivity(new Intent(this, YoutubePlayback.class).putExtra("id", id));
+      return;
+    }
     List<MediaItem> items = new ArrayList<>();
-    library.rememberQueue(queue);
-    for (Track track : queue) {
-      Track t = preferred(track);
+    List<Track> nativeQueue = new ArrayList<>();
+    int nativeStart = 0;
+    for (int i = 0; i < queue.size(); i++) {
+      Track t = preferred(queue.get(i));
+      if (!t.offline() && Online.validSource(t.source)) continue;
+      if (i == selectedIndex) nativeStart = items.size();
+      nativeQueue.add(t);
       items.add(t.mediaItem());
     }
+    if (items.isEmpty()) return;
+    library.rememberQueue(nativeQueue);
     controller.setShuffleModeEnabled(shuffle);
-    controller.setMediaItems(items, Math.min(start, items.size() - 1), 0);
+    controller.setMediaItems(items, nativeStart, 0);
     controller.prepare();
     controller.play();
     updatePlayback();
